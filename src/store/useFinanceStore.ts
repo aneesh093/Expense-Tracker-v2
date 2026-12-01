@@ -47,6 +47,9 @@ interface FinanceState {
     isLocked: boolean;
     // A message for the user (e.g. a save that failed, a mandate that couldn't run)
     notice: { kind: 'error' | 'info'; message: string } | null;
+    // The event new transactions are added to automatically ("I'm in Bangalore now")
+    activeEventId: string | null;
+    setActiveEventId: (id: string | null) => void;
     showNotice: (kind: 'error' | 'info', message: string) => void;
     dismissNotice: () => void;
     passcode: string | null;
@@ -246,6 +249,12 @@ export const useFinanceStore = create<FinanceState>()((set, get) => ({
     showAuditTrail: localStorage.getItem('finance-show-audit-trail') !== 'false', // Default true
     isLocked: false, // Will be set in initialize
     notice: null,
+    activeEventId: localStorage.getItem('finance-active-event-id'),
+    setActiveEventId: (id) => {
+        if (id) localStorage.setItem('finance-active-event-id', id);
+        else localStorage.removeItem('finance-active-event-id');
+        set({ activeEventId: id });
+    },
     showNotice: (kind, message) => set({ notice: { kind, message } }),
     dismissNotice: () => set({ notice: null }),
     passcode: localStorage.getItem('finance-passcode'),
@@ -618,19 +627,31 @@ export const useFinanceStore = create<FinanceState>()((set, get) => ({
     },
 
     deleteEvent: (id) => {
+        if (get().activeEventId === id) get().setActiveEventId(null);
         const state = get();
-        const transactionsToUpdate = state.transactions.filter(t => t.eventId === id);
+        const unlinkedTx = state.transactions.filter((t) => t.eventId === id).map((t) => ({ ...t, eventId: undefined }));
+        // The event's manual logs become standalone logs (instead of disappearing from every screen);
+        // its plan items only make sense with the event, so they're removed.
+        const unlinkedLogs = state.eventLogs.filter((l) => l.eventId === id).map((l) => ({ ...l, eventId: undefined }));
+        const planIds = state.eventPlans.filter((p) => p.eventId === id).map((p) => p.id);
+        const txById = new Map(unlinkedTx.map((t) => [t.id, t]));
+        const logById = new Map(unlinkedLogs.map((l) => [l.id, l]));
 
-        set((state) => ({
+        set({
             events: state.events.filter((evt) => evt.id !== id),
-            transactions: state.transactions.map((t) =>
-                t.eventId === id ? { ...t, eventId: undefined } : t
-            ),
-        }));
+            transactions: state.transactions.map((t) => txById.get(t.id) ?? t),
+            eventLogs: state.eventLogs.map((l) => logById.get(l.id) ?? l),
+            eventPlans: state.eventPlans.filter((p) => p.eventId !== id),
+        });
 
-        dbHelpers.deleteEvent(id).catch(console.error);
-        transactionsToUpdate.forEach((t) => {
-            dbHelpers.updateTransaction(t.id, { eventId: undefined }).catch(console.error);
+        db.transaction('rw', [db.events, db.transactions, db.eventLogs, db.eventPlans], async () => {
+            await db.events.delete(id);
+            if (unlinkedTx.length) await db.transactions.bulkPut(unlinkedTx);
+            if (unlinkedLogs.length) await db.eventLogs.bulkPut(unlinkedLogs);
+            if (planIds.length) await db.eventPlans.bulkDelete(planIds);
+        }).catch((error) => {
+            console.error(error);
+            get().showNotice('error', "Couldn't fully delete the event. Please reload the app to see what was saved.");
         });
     },
 

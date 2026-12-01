@@ -11,7 +11,7 @@ export function TransactionForm() {
     const navigate = useNavigate();
     const { id } = useParams();
     const [searchParams] = useSearchParams();
-    const { accounts, categories, events, addTransaction, editTransaction, transactions, deleteTransaction, incomeIncludedAccountTypes, expenseIncludedAccountTypes } = useFinanceStore(useShallow((s) => ({ accounts: s.accounts, categories: s.categories, events: s.events, addTransaction: s.addTransaction, editTransaction: s.editTransaction, transactions: s.transactions, deleteTransaction: s.deleteTransaction, incomeIncludedAccountTypes: s.incomeIncludedAccountTypes, expenseIncludedAccountTypes: s.expenseIncludedAccountTypes })));
+    const { accounts, categories, events, addTransaction, editTransaction, transactions, deleteTransaction, incomeIncludedAccountTypes, expenseIncludedAccountTypes, activeEventId } = useFinanceStore(useShallow((s) => ({ accounts: s.accounts, categories: s.categories, events: s.events, addTransaction: s.addTransaction, editTransaction: s.editTransaction, transactions: s.transactions, deleteTransaction: s.deleteTransaction, incomeIncludedAccountTypes: s.incomeIncludedAccountTypes, expenseIncludedAccountTypes: s.expenseIncludedAccountTypes, activeEventId: s.activeEventId })));
 
     const [amount, setAmount] = useState('0');
     const [type, setType] = useState<TransactionType>('expense');
@@ -157,6 +157,22 @@ export function TransactionForm() {
     }, [id, transactions, categories]);
 
     // Pre-fill defaults for NEW transactions only
+    // New transactions go to the "current" event (e.g. the place you're at) unless a link chose one.
+    // Done once, so choosing "None" afterwards isn't overridden.
+    const eventPrefilledRef = useRef(false);
+    useEffect(() => {
+        if (id || eventPrefilledRef.current || searchParams.get('eventId')) return;
+        const current = events.find(e => e.id === activeEventId);
+        if (!current || current.kind === 'summary') return;
+        if (current.endDate) {
+            const end = new Date(current.endDate);
+            end.setHours(23, 59, 59, 999);
+            if (end < new Date()) return;
+        }
+        eventPrefilledRef.current = true;
+        setSelectedEventId(current.id);
+    }, [id, activeEventId, events, searchParams]);
+
     useEffect(() => {
         if (id) return; // Don't run auto-selection logic if editing
 
@@ -798,7 +814,7 @@ export function TransactionForm() {
 
                 {/* Event Select */}
                 <div className="flex items-center justify-between bg-gray-50 p-4 rounded-xl">
-                    <span className="text-gray-500 text-sm font-medium">Event/Log</span>
+                    <span className="text-gray-500 text-sm font-medium">Event</span>
                     <div className="relative">
                         <select
                             value={selectedEventId}
@@ -809,6 +825,8 @@ export function TransactionForm() {
                             {events
                                 .filter(event => {
                                     if (event.id === selectedEventId) return true;
+                                    // Monthly summaries fill themselves from rules, so they can't be picked
+                                    if (event.kind === 'summary') return false;
                                     if (!event.endDate) return true;
                                     const end = new Date(event.endDate);
                                     end.setHours(23, 59, 59, 999);
@@ -817,7 +835,7 @@ export function TransactionForm() {
                                 .slice()
                                 .sort((a, b) => a.name.localeCompare(b.name))
                                 .map(event => (
-                                    <option key={event.id} value={event.id}>{event.name}</option>
+                                    <option key={event.id} value={event.id}>{event.icon} {event.name}{event.id === activeEventId ? ' (current)' : ''}</option>
                                 ))}
                         </select>
                         <ChevronDown size={16} className="absolute right-0 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
