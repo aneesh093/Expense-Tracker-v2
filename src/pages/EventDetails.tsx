@@ -1,702 +1,435 @@
 import { useNavigate, useParams } from 'react-router-dom';
-import { useFinanceStore } from '../store/useFinanceStore';
 import { useShallow } from 'zustand/react/shallow';
-import { useMemo, useState, useEffect } from 'react';
+import { useMemo, useState } from 'react';
 import { format, parseISO } from 'date-fns';
-import { ArrowLeft, Edit2, Trash2, Plus, ArrowUpRight, ArrowDownRight, Calendar, Paperclip, Download, Target, TrendingDown, TrendingUp, Wallet } from 'lucide-react';
-import { cn } from '../lib/utils';
+import {
+    ArrowLeft, Edit2, Trash2, Plus, Calendar, Paperclip, Download, MapPin, ChevronDown, NotebookPen,
+    ArrowDownRight, ArrowUpRight, Target,
+} from 'lucide-react';
+import { useFinanceStore } from '../store/useFinanceStore';
+import { computeEventTotals, computeSummary, describeSummaryRule, getEventKind, getEventStatus, type EventTotals } from '../lib/events';
+import { cn, formatCurrency } from '../lib/utils';
+import type { EventKind } from '../types';
+
+const KIND_LABEL: Record<EventKind, string> = { budget: 'Trip / budget', tracker: 'Place / tracker', summary: 'Monthly summary' };
+
+const Stat = ({ label, value, tone = 'default', sub }: { label: string; value: string; tone?: 'default' | 'good' | 'bad' | 'muted'; sub?: string }) => (
+    <div className="bg-white border border-gray-100 shadow-sm rounded-2xl p-3 min-w-0">
+        <p className="text-[10px] font-bold uppercase tracking-wider text-gray-500 truncate">{label}</p>
+        <p className={cn('text-base font-extrabold tabular-nums truncate',
+            tone === 'good' && 'text-emerald-600', tone === 'bad' && 'text-rose-600', tone === 'muted' && 'text-gray-500', tone === 'default' && 'text-gray-900')}>
+            {value}
+        </p>
+        {sub && <p className="text-[10px] text-gray-500 truncate">{sub}</p>}
+    </div>
+);
+
+const Tabs = <T extends string>({ value, onChange, options }: { value: T; onChange: (v: T) => void; options: [T, string][] }) => (
+    <div className="flex p-1 bg-gray-100 rounded-xl">
+        {options.map(([v, label]) => (
+            <button key={v} onClick={() => onChange(v)} className={cn('flex-1 py-2 text-xs font-bold rounded-lg transition-all', value === v ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500')}>
+                {label}
+            </button>
+        ))}
+    </div>
+);
+
+/** A simple horizontal bar list (months or categories). */
+const BarList = ({ rows, empty }: { rows: { key: string; label: string; amount: number; extra?: string }[]; empty: string }) => {
+    const max = Math.max(1, ...rows.map((r) => r.amount));
+    if (rows.length === 0) return <p className="text-center text-sm text-gray-400 py-10 bg-white rounded-2xl border border-dashed border-gray-200">{empty}</p>;
+    return (
+        <div className="bg-white rounded-2xl border border-gray-100 divide-y divide-gray-50">
+            {rows.map((r) => (
+                <div key={r.key} className="p-3.5">
+                    <div className="flex justify-between text-sm mb-1.5 gap-2">
+                        <span className="font-semibold text-gray-800 truncate">{r.label}</span>
+                        <span className="font-bold tabular-nums text-gray-900 shrink-0">{formatCurrency(r.amount)}</span>
+                    </div>
+                    <div className="h-1.5 bg-gray-100 rounded-full overflow-hidden">
+                        <div className="h-full bg-blue-500 rounded-full" style={{ width: `${(r.amount / max) * 100}%` }} />
+                    </div>
+                    {r.extra && <p className="text-[10px] text-gray-500 mt-1">{r.extra}</p>}
+                </div>
+            ))}
+        </div>
+    );
+};
 
 export function EventDetails() {
     const navigate = useNavigate();
     const { id } = useParams<{ id: string }>();
-    const { events, transactions, eventLogs, eventPlans, deleteEvent, deleteEventPlan, accounts, allowIndividualEventExport } = useFinanceStore(useShallow((s) => ({ events: s.events, transactions: s.transactions, eventLogs: s.eventLogs, eventPlans: s.eventPlans, deleteEvent: s.deleteEvent, deleteEventPlan: s.deleteEventPlan, accounts: s.accounts, allowIndividualEventExport: s.allowIndividualEventExport })));
+    const {
+        events, transactions, eventLogs, eventPlans, accounts, deleteEvent, deleteEventPlan, allowIndividualEventExport, activeEventId, setActiveEventId,
+    } = useFinanceStore(useShallow((s) => ({
+        events: s.events, transactions: s.transactions, eventLogs: s.eventLogs, eventPlans: s.eventPlans, accounts: s.accounts,
+        deleteEvent: s.deleteEvent, deleteEventPlan: s.deleteEventPlan, allowIndividualEventExport: s.allowIndividualEventExport,
+        activeEventId: s.activeEventId, setActiveEventId: s.setActiveEventId,
+    })));
     const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
-    const [transactionView, setTransactionView] = useState<'all' | 'monthly'>('all');
+    const [tab, setTab] = useState<'spending' | 'plan' | 'months' | 'categories'>('spending');
+    const [range, setRange] = useState<'all' | 'month'>('all');
+    const [openPeriod, setOpenPeriod] = useState<string | null>(null);
 
-    const event = useMemo(() => events.find(e => e.id === id), [events, id]);
-
-    const [activeTab, setActiveTab] = useState<'transactions' | 'logs' | 'plans'>(() => {
-        if (event?.showTransactions === false) {
-            if (event?.showLogs !== false) return 'logs';
-            if (event?.showPlans !== false) return 'plans';
-        }
-        return 'transactions';
-    });
-
-    const isTransactionsVisible = event?.showTransactions !== false;
-    const isLogsVisible = event?.showLogs !== false;
-    const isPlansVisible = event?.showPlans !== false;
-
-    useEffect(() => {
-        if (!isTransactionsVisible && activeTab === 'transactions') {
-            if (isLogsVisible) setActiveTab('logs');
-            else if (isPlansVisible) setActiveTab('plans');
-        } else if (!isLogsVisible && activeTab === 'logs') {
-            if (isTransactionsVisible) setActiveTab('transactions');
-            else if (isPlansVisible) setActiveTab('plans');
-        } else if (!isPlansVisible && activeTab === 'plans') {
-            if (isTransactionsVisible) setActiveTab('transactions');
-            else if (isLogsVisible) setActiveTab('logs');
-        }
-    }, [isTransactionsVisible, isLogsVisible, isPlansVisible, activeTab]);
-
-    const eventTransactions = useMemo(() => {
-        return transactions
-            .filter(t => t.eventId === id)
-            .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-    }, [transactions, id]);
-
-    const displayedTransactions = useMemo(() => {
-        if (transactionView === 'monthly') {
-            const now = new Date();
-            const currentYear = now.getFullYear();
-            const currentMonth = now.getMonth();
-            return eventTransactions.filter(t => {
-                const tDate = new Date(t.date);
-                return tDate.getFullYear() === currentYear && tDate.getMonth() === currentMonth;
-            });
-        }
-        return eventTransactions;
-    }, [eventTransactions, transactionView]);
-
-    const monthlyStats = useMemo(() => {
-        const now = new Date();
-        const currentYear = now.getFullYear();
-        const currentMonth = now.getMonth();
-        const currentMonthTrans = eventTransactions.filter(t => {
-            const d = new Date(t.date);
-            return d.getFullYear() === currentYear && d.getMonth() === currentMonth;
-        });
-
-        const expense = currentMonthTrans
-            .filter(t => t.type === 'expense')
-            .reduce((sum, t) => sum + t.amount, 0);
-
-        const income = currentMonthTrans
-            .filter(t => t.type === 'income')
-            .reduce((sum, t) => sum + t.amount, 0);
-
-        return {
-            expense,
-            income,
-            count: currentMonthTrans.length
-        };
-    }, [eventTransactions]);
-
-    const eventLogsList = useMemo(() => {
-        return eventLogs
-            .filter(l => l.eventId === id)
-            .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-    }, [eventLogs, id]);
-
-    const eventPlansList = useMemo(() => {
-        return eventPlans
-            .filter(p => p.eventId === id)
-            .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-    }, [eventPlans, id]);
-
-    const handleExportPDF = async () => {
-        // jsPDF is large; load it only when the user exports
-        const { generateEventPDF } = await import('../lib/pdfGenerator');
-        if (event) {
-            generateEventPDF(event, eventTransactions, eventLogsList, eventPlansList, accounts);
-        }
-    };
-
-    const stats = useMemo(() => {
-        const totalExpense = eventTransactions
-            .filter(t => t.type === 'expense')
-            .reduce((sum, t) => sum + t.amount, 0);
-        const totalIncome = eventTransactions
-            .filter(t => t.type === 'income')
-            .reduce((sum, t) => sum + t.amount, 0);
-
-        const logExpense = eventLogsList
-            .filter(l => l.type === 'expense')
-            .reduce((sum, l) => sum + l.amount, 0);
-        const logIncome = eventLogsList
-            .filter(l => l.type === 'income')
-            .reduce((sum, l) => sum + l.amount, 0);
-
-        const totalPlanned = eventPlansList
-            .reduce((sum, p) => sum + p.amount, 0);
-
-        const grandTotalExpense = totalExpense + logExpense;
-        const grandTotalIncome = totalIncome + logIncome;
-
-        return {
-            totalExpense: grandTotalExpense,
-            totalIncome: grandTotalIncome,
-            totalPlanned,
-            netAmount: grandTotalIncome - grandTotalExpense,
-            remainingBudget: totalPlanned - grandTotalExpense
-        };
-    }, [eventTransactions, eventLogsList, eventPlansList]);
-
-    const hasPlannedBudget = isPlansVisible && stats.totalPlanned > 0;
-
-    const formatCurrency = (amount: number) => {
-        return new Intl.NumberFormat('en-IN', {
-            style: 'currency',
-            currency: 'INR',
-        }).format(amount);
-    };
-
-    const handleDelete = () => {
-        if (id) {
-            deleteEvent(id);
-            navigate('/events');
-        }
-    };
+    const event = useMemo(() => events.find((e) => e.id === id), [events, id]);
+    const kind = event ? getEventKind(event, eventPlans) : 'tracker';
+    const plans = useMemo(() => eventPlans.filter((p) => p.eventId === id).sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime()), [eventPlans, id]);
+    const totals = useMemo<EventTotals | null>(
+        () => (event && kind !== 'summary' ? computeEventTotals(event, transactions, eventLogs, eventPlans) : null),
+        [event, kind, transactions, eventLogs, eventPlans]
+    );
+    const summary = useMemo(() => (event && kind === 'summary' ? computeSummary(event, transactions, accounts) : null), [event, kind, transactions, accounts]);
 
     if (!event) {
         return (
             <div className="text-center py-16">
-                <p className="text-gray-500">Event/Log not found</p>
-                <button
-                    onClick={() => navigate('/events')}
-                    className="mt-4 text-blue-600 font-medium"
-                >
-                    Back to Event/Log
-                </button>
+                <p className="text-gray-500">This event no longer exists.</p>
+                <button onClick={() => navigate('/events')} className="mt-4 text-blue-600 font-semibold">Back to events</button>
             </div>
         );
     }
 
+    const status = getEventStatus(event);
+    const isCurrent = activeEventId === event.id;
+    const thisMonthKey = format(new Date(), 'yyyy-MM');
+    const shownEntries = (totals?.entries ?? []).filter((e) => range === 'all' || format(new Date(e.date), 'yyyy-MM') === thisMonthKey);
+
+    const handleExportPDF = async () => {
+        const { generateEventPDF } = await import('../lib/pdfGenerator');
+        generateEventPDF(event, transactions.filter((t) => t.eventId === id), eventLogs.filter((l) => l.eventId === id), plans, accounts);
+    };
+    const handleDelete = () => {
+        deleteEvent(event.id);
+        navigate('/events');
+    };
+
+    const over = totals?.remaining !== undefined && totals.remaining < 0;
+
     return (
-        <div className="space-y-6">
+        <div className="space-y-5 pb-24">
             {/* Header */}
             <header className="flex items-center justify-between">
-                <button
-                    onClick={() => navigate('/events')}
-                    className="p-2 -ml-2 text-gray-600 hover:bg-gray-100 rounded-full transition-colors"
-                >
-                    <ArrowLeft size={24} />
+                <button onClick={() => navigate('/events')} className="p-2 -ml-2 text-gray-600 hover:bg-gray-100 rounded-full" aria-label="Back">
+                    <ArrowLeft size={22} />
                 </button>
-                <div className="flex space-x-2">
-                    {allowIndividualEventExport && (
-                        <button
-                            onClick={handleExportPDF}
-                            className="p-2 text-emerald-600 hover:bg-emerald-50 rounded-full transition-colors"
-                            title="Export to PDF"
-                        >
+                <div className="flex gap-1">
+                    {allowIndividualEventExport && kind !== 'summary' && (
+                        <button onClick={handleExportPDF} className="p-2 text-emerald-600 hover:bg-emerald-50 rounded-full" aria-label="Export to PDF" title="Export to PDF">
                             <Download size={20} />
                         </button>
                     )}
-                    <button
-                        onClick={() => navigate(`/events/edit/${id}`)}
-                        className="p-2 text-blue-600 hover:bg-blue-50 rounded-full transition-colors"
-                    >
+                    <button onClick={() => navigate(`/events/edit/${id}`)} className="p-2 text-blue-600 hover:bg-blue-50 rounded-full" aria-label="Edit event">
                         <Edit2 size={20} />
                     </button>
-                    <button
-                        onClick={() => setShowDeleteConfirm(true)}
-                        className="p-2 text-red-600 hover:bg-red-50 rounded-full transition-colors"
-                    >
+                    <button onClick={() => setShowDeleteConfirm(true)} className="p-2 text-red-600 hover:bg-red-50 rounded-full" aria-label="Delete event">
                         <Trash2 size={20} />
                     </button>
                 </div>
             </header>
 
-            {/* Event Info Card */}
-            <div
-                className="relative overflow-hidden rounded-3xl p-5 text-white shadow-lg space-y-3.5"
-                style={{ background: `linear-gradient(135deg, ${event.color} 0%, ${event.color}dd 100%)` }}
-            >
-                {/* Subtle decorative glow */}
-                <div className="absolute -top-10 -right-10 w-36 h-36 bg-white/10 rounded-full blur-2xl pointer-events-none" />
-
-                {/* Event Header: Full width on mobile so dates never get truncated */}
-                <div className="relative flex items-center space-x-3.5">
-                    <div className="w-12 h-12 rounded-2xl bg-white/20 backdrop-blur-md border border-white/25 flex items-center justify-center text-2xl shadow-inner shrink-0">
-                        {event.icon}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                        <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-white truncate">{event.name}</h1>
-                        <div className="inline-flex items-center text-white/95 text-xs font-medium mt-1 bg-black/15 px-2.5 py-0.5 rounded-full backdrop-blur-sm">
-                            <Calendar size={12} className="mr-1.5 shrink-0" />
-                            <span>
-                                {format(parseISO(event.startDate), 'MMM dd, yyyy')}
-                                {event.endDate && ` - ${format(parseISO(event.endDate), 'MMM dd, yyyy')}`}
-                            </span>
-                        </div>
+            {/* Hero */}
+            <div className="rounded-3xl p-5 text-white shadow-lg" style={{ background: `linear-gradient(135deg, ${event.color} 0%, ${event.color}cc 100%)` }}>
+                <div className="flex items-center gap-3.5">
+                    <div className="w-12 h-12 rounded-2xl bg-white/20 border border-white/25 flex items-center justify-center text-2xl shrink-0">{event.icon}</div>
+                    <div className="min-w-0">
+                        <p className="text-[11px] font-semibold uppercase tracking-wider text-white/80">{KIND_LABEL[kind]}</p>
+                        <h1 className="text-xl font-bold truncate">{event.name}</h1>
+                        <p className="text-xs text-white/90 flex items-center gap-1 mt-0.5">
+                            <Calendar size={12} />
+                            {format(parseISO(event.startDate), 'dd MMM yyyy')}
+                            {event.endDate ? ` – ${format(parseISO(event.endDate), 'dd MMM yyyy')}` : ' · ongoing'}
+                            {status === 'upcoming' && ' · upcoming'}
+                            {status === 'past' && ' · ended'}
+                        </p>
                     </div>
                 </div>
 
-                {/* Hero Metric Banner: Full width, spacious & mobile-optimized */}
-                <div className="relative bg-white/95 backdrop-blur-md px-4 py-3 rounded-2xl shadow-sm border border-white/40 flex items-center justify-between text-gray-900">
-                    <div className="min-w-0 pr-2">
-                        <p className="text-[10px] text-gray-500 uppercase font-extrabold tracking-wider">
-                            {hasPlannedBudget
-                                ? 'Remaining Budget'
-                                : (stats.totalIncome > 0 ? 'Net Balance' : 'Total Spent')}
-                        </p>
-                        <p className={cn(
-                            "text-xl sm:text-2xl font-extrabold font-mono tracking-tight mt-0.5 truncate",
-                            hasPlannedBudget
-                                ? (stats.remainingBudget >= 0 ? "text-emerald-600" : "text-rose-600")
-                                : (stats.totalIncome > 0
-                                    ? (stats.netAmount >= 0 ? "text-emerald-600" : "text-rose-600")
-                                    : "text-gray-900")
-                        )}>
-                            {hasPlannedBudget
-                                ? formatCurrency(stats.remainingBudget)
-                                : (stats.totalIncome > 0
-                                    ? formatCurrency(stats.netAmount)
-                                    : formatCurrency(stats.totalExpense))}
-                        </p>
-                    </div>
-
-                    {hasPlannedBudget && (
-                        <span className={cn(
-                            "text-xs font-bold px-3 py-1 rounded-full shrink-0",
-                            stats.remainingBudget >= 0
-                                ? "bg-emerald-100 text-emerald-800"
-                                : "bg-rose-100 text-rose-800"
-                        )}>
-                            {stats.remainingBudget >= 0
-                                ? `${Math.max(0, 100 - Math.round((stats.totalExpense / stats.totalPlanned) * 100))}% left`
-                                : 'Over budget'}
-                        </span>
+                {/* Headline */}
+                <div className="mt-4 bg-white rounded-2xl p-4 text-gray-900">
+                    {kind === 'budget' && totals && (
+                        totals.budget !== undefined ? (
+                            <>
+                                <p className={cn('text-2xl font-extrabold tabular-nums', over ? 'text-rose-600' : 'text-emerald-600')}>
+                                    {formatCurrency(Math.abs(totals.remaining!))} {over ? 'over budget' : 'left'}
+                                </p>
+                                <div className="h-2 bg-gray-100 rounded-full overflow-hidden mt-2.5">
+                                    <div
+                                        className={cn('h-full rounded-full', over ? 'bg-rose-500' : (totals.usedPct ?? 0) > 85 ? 'bg-amber-500' : 'bg-emerald-500')}
+                                        style={{ width: `${Math.min(100, totals.usedPct ?? 0)}%` }}
+                                    />
+                                </div>
+                                <p className="text-xs text-gray-600 mt-1.5 tabular-nums">
+                                    {formatCurrency(totals.compared)} of {formatCurrency(totals.budget)} ({Math.round(totals.usedPct ?? 0)}%)
+                                    {totals.daysLeft !== undefined && ` · ${totals.daysLeft} day${totals.daysLeft === 1 ? '' : 's'} left`}
+                                    {totals.perDayLeft !== undefined && ` · ${formatCurrency(totals.perDayLeft)}/day`}
+                                </p>
+                            </>
+                        ) : (
+                            <div className="flex items-center justify-between gap-3">
+                                <div>
+                                    <p className="text-[10px] font-bold uppercase tracking-wider text-gray-500">Spent so far</p>
+                                    <p className="text-2xl font-extrabold tabular-nums">{formatCurrency(totals.compared)}</p>
+                                </div>
+                                <button onClick={() => navigate(`/events/edit/${id}`)} className="px-3 py-2 bg-blue-600 text-white rounded-xl text-xs font-bold shrink-0">
+                                    Set budget
+                                </button>
+                            </div>
+                        )
+                    )}
+                    {kind === 'tracker' && totals && (
+                        <>
+                            <p className="text-[10px] font-bold uppercase tracking-wider text-gray-500">Total spent</p>
+                            <p className="text-2xl font-extrabold tabular-nums">{formatCurrency(totals.spent)}</p>
+                            <p className="text-xs text-gray-600 mt-0.5 tabular-nums">
+                                This month {formatCurrency(totals.thisMonthSpent)} · Last month {formatCurrency(totals.lastMonthSpent)}
+                            </p>
+                        </>
+                    )}
+                    {kind === 'summary' && summary && (
+                        summary.latest ? (
+                            <>
+                                <p className="text-[10px] font-bold uppercase tracking-wider text-gray-500">{summary.latest.label}</p>
+                                <p className="text-2xl font-extrabold tabular-nums">{formatCurrency(summary.latest.total)}</p>
+                                <p className="text-xs text-gray-600 mt-0.5 tabular-nums">
+                                    Average {formatCurrency(summary.averagePerMonth)} / month · {summary.periods.length} month{summary.periods.length === 1 ? '' : 's'}
+                                </p>
+                            </>
+                        ) : (
+                            <p className="text-sm text-gray-600">Nothing matches yet. Entries appear here as soon as a matching transaction is added.</p>
+                        )
                     )}
                 </div>
-
-                {event.description && (
-                    <p className="relative text-white/90 text-sm pt-1 leading-relaxed">{event.description}</p>
-                )}
+                {event.description && <p className="text-sm text-white/90 mt-3 leading-relaxed">{event.description}</p>}
             </div>
 
-            {/* Overall Stats Card */}
-            <div className="bg-white rounded-3xl p-5 shadow-sm border border-gray-100 space-y-4">
-                {hasPlannedBudget ? (
-                    <>
-                        {/* Progress Header */}
-                        <div>
-                            <div className="flex justify-between items-center mb-2">
-                                <div className="flex items-center space-x-1.5">
-                                    <Target size={15} className="text-blue-600" />
-                                    <span className="text-xs font-bold text-gray-700 uppercase tracking-wider">
-                                        Budget Progress
-                                    </span>
-                                </div>
-                                <span className={cn(
-                                    "text-xs font-bold px-2.5 py-0.5 rounded-full",
-                                    stats.totalExpense > stats.totalPlanned
-                                        ? "bg-rose-100 text-rose-700"
-                                        : "bg-blue-100 text-blue-700"
-                                )}>
-                                    {Math.round((stats.totalExpense / stats.totalPlanned) * 100)}% of budget
-                                </span>
-                            </div>
+            {/* Budget breakdown: how the compared figure is made up */}
+            {kind === 'budget' && totals && (
+                <div className="grid grid-cols-2 gap-2.5">
+                    <Stat label="Spent" value={formatCurrency(totals.spent)} />
+                    <Stat label="Received back" value={formatCurrency(totals.received)} tone={totals.received > 0 ? 'good' : 'muted'} />
+                    <Stat
+                        label={totals.budgetBasis === 'net' ? 'Your cost' : 'Counted for budget'}
+                        value={formatCurrency(totals.compared)}
+                        sub={totals.budgetBasis === 'net' ? 'spent − received back' : 'total spent'}
+                    />
+                    <Stat label="Budget" value={totals.budget !== undefined ? formatCurrency(totals.budget) : 'Not set'} tone={totals.budget !== undefined ? 'default' : 'muted'}
+                        sub={!event.budget && totals.budget !== undefined ? 'total of plan items' : undefined} />
+                </div>
+            )}
+            {kind === 'tracker' && totals && totals.received > 0 && (
+                <div className="grid grid-cols-2 gap-2.5">
+                    <Stat label="Received" value={formatCurrency(totals.received)} tone="good" />
+                    <Stat label="Net" value={formatCurrency(totals.net)} sub="spent − received" />
+                </div>
+            )}
 
-                            {/* Full-width smooth progress bar */}
-                            <div className="h-2.5 w-full bg-gray-100 rounded-full overflow-hidden p-0.5">
-                                <div
-                                    className={cn(
-                                        "h-full rounded-full transition-all duration-500",
-                                        stats.totalExpense > stats.totalPlanned
-                                            ? "bg-gradient-to-r from-rose-500 to-red-600"
-                                            : "bg-gradient-to-r from-blue-500 to-indigo-600"
-                                    )}
-                                    style={{ width: `${Math.min(100, (stats.totalExpense / stats.totalPlanned) * 100)}%` }}
-                                />
-                            </div>
+            {/* Current event switch */}
+            {kind !== 'summary' && (
+                <button
+                    onClick={() => setActiveEventId(isCurrent ? null : event.id)}
+                    className={cn('w-full flex items-center gap-3 p-3.5 rounded-2xl border text-left', isCurrent ? 'bg-blue-50 border-blue-200' : 'bg-white border-gray-100')}
+                >
+                    <MapPin size={18} className={isCurrent ? 'text-blue-600' : 'text-gray-400'} />
+                    <span className="flex-1">
+                        <span className="block text-sm font-semibold text-gray-900">Add new transactions here automatically</span>
+                        <span className="block text-[11px] text-gray-500">{isCurrent ? 'On: every new transaction is tagged to this event.' : 'Turn on while you are at this place or on this trip.'}</span>
+                    </span>
+                    <span className={cn('w-11 h-6 rounded-full relative shrink-0 transition-colors', isCurrent ? 'bg-blue-600' : 'bg-gray-300')}>
+                        <span className={cn('absolute top-1 w-4 h-4 bg-white rounded-full transition-all', isCurrent ? 'left-6' : 'left-1')} />
+                    </span>
+                </button>
+            )}
 
-                            <div className="flex justify-between items-center text-[11px] text-gray-500 mt-1.5 px-0.5">
-                                <span>
-                                    {stats.remainingBudget >= 0 ? (
-                                        <>Remaining: <strong className="text-emerald-600 font-mono">{formatCurrency(stats.remainingBudget)}</strong></>
-                                    ) : (
-                                        <>Deficit: <strong className="text-rose-600 font-mono">{formatCurrency(Math.abs(stats.remainingBudget))}</strong></>
-                                    )}
-                                </span>
-                                <span>Budget: <strong className="text-gray-900 font-mono">{formatCurrency(stats.totalPlanned)}</strong></span>
-                            </div>
-                        </div>
+            {/* ---------- Trackers & budgets ---------- */}
+            {totals && (
+                <>
+                    <Tabs
+                        value={tab}
+                        onChange={setTab}
+                        options={kind === 'budget'
+                            ? [['spending', 'Spending'], ['plan', `Plan${plans.length ? ` (${plans.length})` : ''}`], ['categories', 'By category']]
+                            : [['spending', 'Spending'], ['months', 'By month'], ['categories', 'By category']]}
+                    />
 
-                        {/* Breakdown 2-Column Responsive Grid (No horizontal cramping on mobile) */}
-                        <div className="grid grid-cols-2 gap-2.5 pt-3 border-t border-gray-100">
-                            <div className="bg-rose-50/60 p-3 rounded-2xl border border-rose-100/70 flex flex-col justify-between">
-                                <div className="flex items-center space-x-1.5 text-rose-600 mb-1">
-                                    <TrendingDown size={14} className="shrink-0" />
-                                    <span className="text-[10px] font-bold uppercase tracking-wider">Actual Spent</span>
-                                </div>
-                                <span className="text-sm sm:text-base font-extrabold font-mono text-rose-700 truncate">
-                                    {formatCurrency(stats.totalExpense)}
-                                </span>
-                            </div>
-
-                            <div className="bg-blue-50/60 p-3 rounded-2xl border border-blue-100/70 flex flex-col justify-between">
-                                <div className="flex items-center space-x-1.5 text-blue-600 mb-1">
-                                    <Target size={14} className="shrink-0" />
-                                    <span className="text-[10px] font-bold uppercase tracking-wider">Planned Budget</span>
-                                </div>
-                                <span className="text-sm sm:text-base font-extrabold font-mono text-blue-700 truncate">
-                                    {formatCurrency(stats.totalPlanned)}
-                                </span>
-                            </div>
-
-                            {stats.totalIncome > 0 && (
-                                <>
-                                    <div className="bg-emerald-50/60 p-3 rounded-2xl border border-emerald-100/70 flex flex-col justify-between">
-                                        <div className="flex items-center space-x-1.5 text-emerald-600 mb-1">
-                                            <TrendingUp size={14} className="shrink-0" />
-                                            <span className="text-[10px] font-bold uppercase tracking-wider">Total Inflow</span>
-                                        </div>
-                                        <span className="text-sm sm:text-base font-extrabold font-mono text-emerald-700 truncate">
-                                            {formatCurrency(stats.totalIncome)}
-                                        </span>
-                                    </div>
-
-                                    <div className="bg-gray-50/80 p-3 rounded-2xl border border-gray-200/80 flex flex-col justify-between">
-                                        <div className="flex items-center space-x-1.5 text-gray-600 mb-1">
-                                            <Wallet size={14} className="shrink-0 text-gray-500" />
-                                            <span className="text-[10px] font-bold uppercase tracking-wider">Pool Cash</span>
-                                        </div>
-                                        <span className={cn(
-                                            "text-sm sm:text-base font-extrabold font-mono truncate",
-                                            stats.netAmount >= 0 ? "text-emerald-700" : "text-rose-700"
-                                        )}>
-                                            {stats.netAmount >= 0 ? '+' : ''}{formatCurrency(stats.netAmount)}
-                                        </span>
-                                    </div>
-                                </>
-                            )}
-                        </div>
-                    </>
-                ) : (
-                    <>
-                        {/* Unplanned Trip State */}
-                        <div className="grid grid-cols-2 gap-2.5">
-                            <div className="bg-rose-50/60 p-3.5 rounded-2xl border border-rose-100/70 flex flex-col justify-between">
-                                <div className="flex items-center space-x-1.5 text-rose-600 mb-1">
-                                    <TrendingDown size={14} className="shrink-0" />
-                                    <span className="text-[10px] font-bold uppercase tracking-wider">Actual Spent</span>
-                                </div>
-                                <span className="text-base sm:text-lg font-bold font-mono text-rose-700 truncate">
-                                    {formatCurrency(stats.totalExpense)}
-                                </span>
-                            </div>
-
-                            {stats.totalIncome > 0 ? (
-                                <div className="bg-emerald-50/60 p-3.5 rounded-2xl border border-emerald-100/70 flex flex-col justify-between">
-                                    <div className="flex items-center space-x-1.5 text-emerald-600 mb-1">
-                                        <TrendingUp size={14} className="shrink-0" />
-                                        <span className="text-[10px] font-bold uppercase tracking-wider">Total Inflow</span>
-                                    </div>
-                                    <span className="text-base sm:text-lg font-bold font-mono text-emerald-700 truncate">
-                                        {formatCurrency(stats.totalIncome)}
-                                    </span>
-                                </div>
-                            ) : (
-                                <div className="bg-gray-50 p-3.5 rounded-2xl border border-gray-100 flex flex-col justify-between">
-                                    <span className="text-[10px] font-bold uppercase tracking-wider text-gray-500 mb-1">Activity</span>
-                                    <span className="text-base sm:text-lg font-bold text-gray-800">
-                                        {eventTransactions.length + eventLogsList.length} items
-                                    </span>
-                                </div>
-                            )}
-                        </div>
-
-                        {stats.totalIncome > 0 && (
-                            <div className="flex items-center justify-between px-3.5 py-2.5 bg-gray-50 rounded-2xl border border-gray-100 text-xs">
-                                <div className="flex items-center space-x-2 text-gray-600">
-                                    <Wallet size={14} className="text-gray-500 shrink-0" />
-                                    <span className="font-medium">Net Pool Balance</span>
-                                </div>
-                                <div className={cn(
-                                    "font-bold font-mono",
-                                    stats.netAmount >= 0 ? "text-emerald-600" : "text-rose-600"
-                                )}>
-                                    {stats.netAmount >= 0 ? '+' : ''}{formatCurrency(stats.netAmount)}
-                                </div>
-                            </div>
-                        )}
-
-                        {isPlansVisible && (
-                            <div className="flex items-center justify-between p-3.5 bg-blue-50/60 rounded-2xl border border-blue-100/70 text-xs text-blue-900">
-                                <div className="flex items-center space-x-2">
-                                    <Target size={15} className="text-blue-600 shrink-0" />
-                                    <span className="font-medium">No planned budget set</span>
-                                </div>
-                                <button
-                                    onClick={() => navigate(`/plans/new?eventId=${id}`)}
-                                    className="px-3 py-1 bg-blue-600 text-white rounded-xl font-semibold hover:bg-blue-700 active:scale-95 transition-all shadow-sm shadow-blue-500/20 shrink-0"
-                                >
-                                    Set Budget
-                                </button>
-                            </div>
-                        )}
-                    </>
-                )}
-            </div>
-
-            {/* Custom Tabs */}
-            <div className="flex p-1 bg-gray-100 rounded-xl">
-                {(['transactions', 'logs', 'plans'] as const)
-                    .filter(tab => {
-                        if (tab === 'transactions') return isTransactionsVisible;
-                        if (tab === 'logs') return isLogsVisible;
-                        if (tab === 'plans') return isPlansVisible;
-                        return true;
-                    })
-                    .map((tab) => (
-                        <button
-                            key={tab}
-                            onClick={() => setActiveTab(tab)}
-                            className={cn(
-                                "flex-1 py-2 text-xs font-bold rounded-lg capitalize transition-all",
-                                activeTab === tab
-                                    ? "bg-white text-gray-900 shadow-sm"
-                                    : "text-gray-500 hover:text-gray-700"
-                            )}
-                        >
-                            {tab}
-                        </button>
-                    ))}
-            </div>
-
-            {/* Tab Content */}
-            <div className="space-y-6 pb-24">
-                {activeTab === 'transactions' && (
-                    <section className="space-y-4">
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-gray-100 shadow-sm">
-                            <div className="flex items-center justify-between w-full sm:w-auto sm:space-y-2 sm:flex-col sm:items-start">
-                                <h2 className="text-base font-bold text-gray-900">Actual Transactions</h2>
-                                <button
-                                    onClick={() => navigate(`/add?eventId=${id}`)}
-                                    className="sm:hidden bg-blue-600 hover:bg-blue-700 text-white px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center justify-center space-x-1.5 active:scale-95 transition-all shadow-md shadow-blue-100"
-                                >
-                                    <Plus size={14} />
-                                    <span>Add</span>
-                                </button>
-                            </div>
-                            <div className="flex items-center justify-between sm:justify-end gap-3 w-full sm:w-auto">
-                                <div className="flex p-0.5 bg-gray-100 rounded-xl w-fit">
-                                    <button
-                                        onClick={() => setTransactionView('all')}
-                                        className={cn(
-                                            "px-3 py-1.5 text-xs font-bold rounded-lg transition-all duration-200",
-                                            transactionView === 'all'
-                                                ? "bg-white text-blue-600 shadow-sm"
-                                                : "text-gray-500 hover:text-gray-700"
-                                        )}
-                                    >
-                                        All
-                                    </button>
-                                    <button
-                                        onClick={() => setTransactionView('monthly')}
-                                        className={cn(
-                                            "px-3 py-1.5 text-xs font-bold rounded-lg transition-all duration-200",
-                                            transactionView === 'monthly'
-                                                ? "bg-white text-blue-600 shadow-sm"
-                                                : "text-gray-500 hover:text-gray-700"
-                                        )}
-                                    >
-                                        Monthly
-                                    </button>
-                                </div>
-                                <button
-                                    onClick={() => navigate(`/add?eventId=${id}`)}
-                                    className="hidden sm:flex bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-xl text-sm font-semibold items-center justify-center space-x-2 active:scale-95 transition-all shadow-md shadow-blue-100 self-center"
-                                >
-                                    <Plus size={16} />
-                                    <span>Add</span>
-                                </button>
-                            </div>
-                        </div>
-
-                        {transactionView === 'monthly' && displayedTransactions.length > 0 && (
-                            <div className="bg-blue-50/50 border border-blue-100 rounded-2xl p-4 flex flex-col sm:flex-row justify-between sm:items-center gap-3 text-xs">
-                                <div className="flex items-center space-x-2">
-                                    <div className="w-2 h-2 rounded-full bg-blue-500 animate-pulse" />
-                                    <span className="text-blue-800 font-bold">
-                                        Current Month: {format(new Date(), 'MMMM yyyy')} ({monthlyStats.count} {monthlyStats.count === 1 ? 'transaction' : 'transactions'})
-                                    </span>
-                                </div>
-                                <div className="flex gap-4">
-                                    <div>
-                                        <span className="text-[10px] text-gray-400 block font-bold uppercase tracking-wider">Spent</span>
-                                        <span className="text-red-600 font-bold font-mono">{formatCurrency(monthlyStats.expense)}</span>
-                                    </div>
-                                    {monthlyStats.income > 0 && (
-                                        <div>
-                                            <span className="text-[10px] text-gray-400 block font-bold uppercase tracking-wider">Income</span>
-                                            <span className="text-green-600 font-bold font-mono">{formatCurrency(monthlyStats.income)}</span>
-                                        </div>
-                                    )}
-                                </div>
-                            </div>
-                        )}
-
-                        <div className="space-y-3">
-                            {displayedTransactions.length === 0 ? (
-                                <div className="text-center py-12 bg-white rounded-2xl border border-dashed border-gray-200">
-                                    <p className="text-gray-400 text-sm italic font-medium">
-                                        {transactionView === 'monthly'
-                                            ? `No records found for ${format(new Date(), 'MMMM yyyy')}.`
-                                            : 'No records found.'}
-                                    </p>
-                                    {transactionView === 'monthly' && eventTransactions.length > 0 && (
-                                        <button
-                                            onClick={() => setTransactionView('all')}
-                                            className="mt-3 text-xs text-blue-600 font-bold hover:underline"
-                                        >
-                                            View all transactions
+                    {tab === 'spending' && (
+                        <section className="space-y-3">
+                            <div className="flex items-center justify-between gap-2">
+                                <div className="flex p-0.5 bg-gray-100 rounded-lg">
+                                    {(['all', 'month'] as const).map((r) => (
+                                        <button key={r} onClick={() => setRange(r)} className={cn('px-3 py-1.5 text-xs font-bold rounded-md', range === r ? 'bg-white text-blue-600 shadow-sm' : 'text-gray-500')}>
+                                            {r === 'all' ? 'All' : 'This month'}
                                         </button>
-                                    )}
+                                    ))}
                                 </div>
-                            ) : (
-                                displayedTransactions.map((t) => (
-                                    <div
-                                        key={t.id}
-                                        onClick={() => navigate(`/edit/${t.id}`)}
-                                        className="bg-white p-4 rounded-xl shadow-sm flex items-center justify-between border border-gray-100 cursor-pointer active:scale-[0.99] hover:bg-gray-50/50 transition-all"
-                                    >
-                                        <div className="flex items-center space-x-3">
-                                            <div className={cn("p-2 rounded-full", t.type === 'expense' ? "bg-red-50 text-red-500" : "bg-green-50 text-green-500")}>
-                                                {t.type === 'expense' ? <ArrowDownRight size={20} /> : <ArrowUpRight size={20} />}
-                                            </div>
-                                            <div>
-                                                <p className="font-semibold text-gray-900 text-sm flex items-center gap-1.5">
-                                                    {t.note || t.category}
-                                                    {t.billImage && (
-                                                        <span title="Bill Attached" className="text-blue-500 shrink-0 inline-flex items-center">
-                                                            <Paperclip size={12} className="stroke-[2.5]" />
-                                                        </span>
-                                                    )}
-                                                </p>
-                                                <p className="text-xs text-gray-500">{format(new Date(t.date), 'MMM dd, h:mm a')}</p>
-                                            </div>
-                                        </div>
-                                        <span className={cn("font-bold text-sm", t.type === 'expense' ? "text-gray-900" : "text-green-600")}>
-                                            {t.type === 'expense' ? '-' : '+'}{formatCurrency(t.amount)}
-                                        </span>
-                                    </div>
-                                ))
-                            )}
-                        </div>
-                    </section>
-                )}
+                                <div className="flex gap-2">
+                                    <button onClick={() => navigate(`/logs/new?eventId=${id}`)} className="px-3 py-2 bg-orange-50 text-orange-700 rounded-xl text-xs font-bold flex items-center gap-1" title="A manual entry that doesn't change any account balance">
+                                        <NotebookPen size={14} /> Log
+                                    </button>
+                                    <button onClick={() => navigate(`/add?eventId=${id}`)} className="px-3 py-2 bg-blue-600 text-white rounded-xl text-xs font-bold flex items-center gap-1">
+                                        <Plus size={14} /> Transaction
+                                    </button>
+                                </div>
+                            </div>
 
-                {activeTab === 'logs' && (
-                    <section>
-                        <div className="flex justify-between items-center mb-4">
-                            <h2 className="text-lg font-bold text-gray-900">Custom/Offline Logs</h2>
-                            <button
-                                onClick={() => navigate(`/logs/new?eventId=${id}`)}
-                                className="bg-orange-100 text-orange-600 px-4 py-2 rounded-lg text-sm font-medium flex items-center space-x-2 active:scale-95 transition-transform"
-                            >
-                                <Plus size={16} />
-                                <span>Add Log</span>
-                            </button>
-                        </div>
-                        <div className="space-y-3">
-                            {eventLogsList.length === 0 ? (
-                                <div className="text-center py-12 bg-white rounded-2xl border border-dashed border-gray-200">
-                                    <p className="text-gray-400 text-sm italic font-medium">No log entries.</p>
-                                </div>
+                            {shownEntries.length === 0 ? (
+                                <p className="text-center text-sm text-gray-400 py-10 bg-white rounded-2xl border border-dashed border-gray-200">
+                                    {range === 'month' ? `Nothing in ${format(new Date(), 'MMMM yyyy')} yet.` : 'Nothing added yet.'}
+                                </p>
                             ) : (
-                                eventLogsList.map((l) => (
-                                    <div
-                                        key={l.id}
-                                        onClick={() => navigate(`/logs/edit/${l.id}`)}
-                                        className="bg-white p-4 rounded-xl shadow-sm flex items-center justify-between border border-gray-100 cursor-pointer active:bg-gray-50 transition-colors"
-                                    >
-                                        <div className="flex items-center space-x-3">
-                                            <div className={cn("p-2 rounded-full", l.type === 'expense' ? "bg-orange-50 text-orange-500" : "bg-blue-50 text-blue-500")}>
-                                                <Calendar size={20} />
+                                <div className="bg-white rounded-2xl border border-gray-100 divide-y divide-gray-50">
+                                    {shownEntries.map((e) => (
+                                        <button
+                                            key={`${e.source}-${e.id}`}
+                                            onClick={() => navigate(e.source === 'transaction' ? `/edit/${e.id}` : `/logs/edit/${e.id}`)}
+                                            className="w-full flex items-center justify-between gap-3 p-3.5 text-left hover:bg-gray-50"
+                                        >
+                                            <div className="flex items-center gap-3 min-w-0">
+                                                <span className={cn('p-2 rounded-full shrink-0', e.type === 'expense' ? 'bg-rose-50 text-rose-500' : 'bg-emerald-50 text-emerald-600')}>
+                                                    {e.type === 'expense' ? <ArrowDownRight size={16} /> : <ArrowUpRight size={16} />}
+                                                </span>
+                                                <div className="min-w-0">
+                                                    <p className="text-sm font-semibold text-gray-900 truncate flex items-center gap-1.5">
+                                                        {e.title}
+                                                        {e.hasBill && <Paperclip size={12} className="text-blue-500 shrink-0" />}
+                                                        {e.source === 'log' && <span className="text-[9px] font-bold uppercase text-orange-700 bg-orange-50 px-1.5 py-0.5 rounded shrink-0">Log</span>}
+                                                    </p>
+                                                    <p className="text-[11px] text-gray-500">{format(new Date(e.date), 'dd MMM yyyy')}{e.source === 'transaction' && e.category && e.title !== e.category ? ` · ${e.category}` : ''}</p>
+                                                </div>
                                             </div>
-                                            <div>
-                                                <p className="font-semibold text-gray-900 text-sm">{l.description}</p>
-                                                <p className="text-xs text-gray-500">{format(parseISO(l.date), 'MMM dd, yyyy')}</p>
-                                            </div>
-                                        </div>
-                                        <span className={cn("font-bold text-sm", l.type === 'expense' ? "text-gray-900" : "text-blue-600")}>
-                                            {l.type === 'expense' ? '-' : '+'}{formatCurrency(l.amount)}
-                                        </span>
-                                    </div>
-                                ))
-                            )}
-                        </div>
-                    </section>
-                )}
-
-                {activeTab === 'plans' && (
-                    <section>
-                        <div className="flex justify-between items-center mb-4">
-                            <h2 className="text-lg font-bold text-gray-900">Trip/Event Plans</h2>
-                            <button
-                                onClick={() => navigate(`/plans/new?eventId=${id}`)}
-                                className="bg-blue-100 text-blue-600 px-4 py-2 rounded-lg text-sm font-medium flex items-center space-x-2 active:scale-95 transition-transform"
-                            >
-                                <Plus size={16} />
-                                <span>Add Plan</span>
-                            </button>
-                        </div>
-                        <div className="space-y-3">
-                            {eventPlansList.length === 0 ? (
-                                <div className="text-center py-12 bg-white rounded-2xl border border-dashed border-gray-200">
-                                    <p className="text-gray-400 text-sm italic font-medium">No tentative plans created.</p>
-                                </div>
-                            ) : (
-                                eventPlansList.map((p) => (
-                                    <div
-                                        key={p.id}
-                                        onClick={() => navigate(`/plans/edit/${p.id}`)}
-                                        className="bg-white p-4 rounded-xl shadow-sm flex items-center justify-between border border-gray-100 cursor-pointer active:bg-gray-50 transition-colors relative group"
-                                    >
-                                        <div className="flex items-center space-x-3">
-                                            <div className="p-2 rounded-full bg-blue-50 text-blue-500">
-                                                <Calendar size={20} />
-                                            </div>
-                                            <div>
-                                                <p className="font-semibold text-gray-900 text-sm">{p.description}</p>
-                                                <p className="text-xs text-gray-500">{format(parseISO(p.date), 'MMM dd, yyyy')}</p>
-                                            </div>
-                                        </div>
-                                        <div className="flex items-center space-x-3">
-                                            <span className="font-bold text-sm text-blue-600">
-                                                {formatCurrency(p.amount)}
+                                            <span className={cn('text-sm font-bold tabular-nums shrink-0', e.type === 'expense' ? 'text-gray-900' : 'text-emerald-600')}>
+                                                {e.type === 'expense' ? '−' : '+'}{formatCurrency(e.amount)}
                                             </span>
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
+                        </section>
+                    )}
+
+                    {tab === 'plan' && (
+                        <section className="space-y-3">
+                            <div className="flex items-center justify-between">
+                                <p className="text-xs text-gray-500">
+                                    {event.budget ? 'Planned items, for reference. The budget amount is set on the event.' : 'The budget is the total of these items.'}
+                                </p>
+                                <button onClick={() => navigate(`/plans/new?eventId=${id}`)} className="px-3 py-2 bg-blue-600 text-white rounded-xl text-xs font-bold flex items-center gap-1 shrink-0">
+                                    <Plus size={14} /> Item
+                                </button>
+                            </div>
+                            {plans.length === 0 ? (
+                                <p className="text-center text-sm text-gray-400 py-10 bg-white rounded-2xl border border-dashed border-gray-200">
+                                    No plan items yet, e.g. flights, hotel, food.
+                                </p>
+                            ) : (
+                                <div className="bg-white rounded-2xl border border-gray-100 divide-y divide-gray-50">
+                                    {plans.map((p) => (
+                                        <div key={p.id} className="flex items-center justify-between gap-2 p-3.5">
+                                            <button onClick={() => navigate(`/plans/edit/${p.id}`)} className="flex items-center gap-3 min-w-0 text-left flex-1">
+                                                <span className="p-2 rounded-full bg-blue-50 text-blue-500 shrink-0"><Target size={16} /></span>
+                                                <span className="min-w-0">
+                                                    <span className="block text-sm font-semibold text-gray-900 truncate">{p.description}</span>
+                                                    <span className="block text-[11px] text-gray-500">{format(parseISO(p.date), 'dd MMM yyyy')}</span>
+                                                </span>
+                                            </button>
+                                            <span className="text-sm font-bold tabular-nums text-blue-700">{formatCurrency(p.amount)}</span>
                                             <button
-                                                onClick={(e) => {
-                                                    e.stopPropagation();
-                                                    deleteEventPlan(p.id);
-                                                }}
-                                                className="p-1.5 text-gray-300 hover:text-red-500 opacity-0 group-hover:opacity-100 transition-opacity"
+                                                onClick={() => { if (confirm(`Delete the plan item "${p.description}"?`)) deleteEventPlan(p.id); }}
+                                                className="p-1.5 text-gray-300 hover:text-red-500"
+                                                aria-label={`Delete ${p.description}`}
                                             >
                                                 <Trash2 size={16} />
                                             </button>
                                         </div>
+                                    ))}
+                                    <div className="flex justify-between p-3.5 text-sm font-bold">
+                                        <span>Total planned</span>
+                                        <span className="tabular-nums">{formatCurrency(plans.reduce((s, p) => s + p.amount, 0))}</span>
                                     </div>
-                                ))
+                                </div>
                             )}
+                        </section>
+                    )}
+
+                    {tab === 'months' && (
+                        <BarList
+                            rows={totals.byMonth.map((m) => ({ key: m.key, label: m.label, amount: m.spent, extra: m.received > 0 ? `Received ${formatCurrency(m.received)}` : undefined }))}
+                            empty="Nothing added yet."
+                        />
+                    )}
+                    {tab === 'categories' && (
+                        <BarList rows={totals.byCategory.map((c) => ({ key: c.name, label: c.name, amount: c.amount }))} empty="No spending yet." />
+                    )}
+                </>
+            )}
+
+            {/* ---------- Monthly summary ---------- */}
+            {summary && (
+                <section className="space-y-3">
+                    <p className="text-xs text-gray-600 bg-white border border-gray-100 rounded-2xl p-3.5">
+                        <span className="font-semibold text-gray-900">Counts: </span>
+                        {describeSummaryRule(event, accounts)}. Updates automatically when you add, edit or delete a matching transaction.
+                    </p>
+                    {summary.periods.length > 0 && (
+                        <div className="bg-white rounded-2xl border border-gray-100 divide-y divide-gray-50">
+                            {summary.periods.map((p) => {
+                                const isOpen = openPeriod === p.key;
+                                const periodTx = isOpen ? transactions.filter((t) => p.transactionIds.includes(t.id)).sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()) : [];
+                                return (
+                                    <div key={p.key}>
+                                        <button onClick={() => setOpenPeriod(isOpen ? null : p.key)} className="w-full flex items-center justify-between gap-3 p-3.5 text-left">
+                                            <div className="min-w-0">
+                                                <p className="text-sm font-bold text-gray-900">{p.label}</p>
+                                                <p className="text-[11px] text-gray-500 truncate">{p.items.map((i) => i.label).join(', ')}</p>
+                                            </div>
+                                            <div className="flex items-center gap-1.5 shrink-0">
+                                                <span className="text-sm font-extrabold tabular-nums">{formatCurrency(p.total)}</span>
+                                                <ChevronDown size={16} className={cn('text-gray-400 transition-transform', isOpen && 'rotate-180')} />
+                                            </div>
+                                        </button>
+                                        {isOpen && (
+                                            <div className="px-3.5 pb-3.5 space-y-3">
+                                                <div className="bg-gray-50 rounded-xl divide-y divide-gray-100">
+                                                    {p.items.map((i) => (
+                                                        <div key={i.key} className="flex justify-between p-2.5 text-xs">
+                                                            <span className="text-gray-700">{i.label}{i.count > 1 ? ` (${i.count})` : ''}</span>
+                                                            <span className="font-bold tabular-nums">{formatCurrency(i.amount)}</span>
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                                <div className="space-y-1">
+                                                    {periodTx.map((t) => (
+                                                        <button key={t.id} onClick={() => navigate(`/edit/${t.id}`)} className="w-full flex justify-between text-[11px] text-gray-500 hover:text-gray-800">
+                                                            <span>{format(new Date(t.date), 'dd MMM yyyy')} · {t.note || (t.type === 'transfer' ? accounts.find((a) => a.id === t.toAccountId)?.name : undefined) || t.category}</span>
+                                                            <span className="tabular-nums">{formatCurrency(t.amount)}</span>
+                                                        </button>
+                                                    ))}
+                                                </div>
+                                            </div>
+                                        )}
+                                    </div>
+                                );
+                            })}
+                            <div className="flex justify-between p-3.5 text-sm font-bold">
+                                <span>Total</span>
+                                <span className="tabular-nums">{formatCurrency(summary.total)}</span>
+                            </div>
                         </div>
-                    </section>
-                )}
-            </div>
-            {/* Delete Confirmation Modal */}
+                    )}
+                </section>
+            )}
+
             {showDeleteConfirm && (
-                <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-                    <div className="bg-white rounded-2xl p-6 max-w-sm w-full">
-                        <h3 className="text-lg font-bold text-gray-900 mb-2">Delete Event/Log?</h3>
+                <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4" onClick={() => setShowDeleteConfirm(false)}>
+                    <div className="bg-white rounded-2xl p-6 max-w-sm w-full" onClick={(e) => e.stopPropagation()}>
+                        <h3 className="text-lg font-bold text-gray-900 mb-2">Delete “{event.name}”?</h3>
                         <p className="text-sm text-gray-600 mb-6">
-                            This will delete the event/log but keep all transactions. Transactions will no longer be linked to this event/log.
+                            {kind === 'summary'
+                                ? 'Only the summary is removed. Your transactions are not touched.'
+                                : 'Your transactions are kept, just no longer linked to this event. Its logs move to Standalone logs and its plan items are deleted.'}
                         </p>
-                        <div className="flex space-x-3">
-                            <button
-                                onClick={() => setShowDeleteConfirm(false)}
-                                className="flex-1 px-4 py-2 border border-gray-300 rounded-lg font-medium text-gray-700 active:bg-gray-50"
-                            >
-                                Cancel
-                            </button>
-                            <button
-                                onClick={handleDelete}
-                                className="flex-1 px-4 py-2 bg-red-600 text-white rounded-lg font-medium active:bg-red-700"
-                            >
-                                Delete
-                            </button>
+                        <div className="flex gap-3">
+                            <button onClick={() => setShowDeleteConfirm(false)} className="flex-1 px-4 py-2.5 border border-gray-300 rounded-xl font-semibold text-gray-700">Cancel</button>
+                            <button onClick={handleDelete} className="flex-1 px-4 py-2.5 bg-red-600 text-white rounded-xl font-semibold">Delete</button>
                         </div>
                     </div>
                 </div>

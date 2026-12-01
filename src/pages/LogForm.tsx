@@ -167,9 +167,11 @@ export function LogForm() {
                             className="w-full px-4 py-4 bg-gray-50 border-none rounded-xl font-medium focus:ring-2 focus:ring-blue-500/20"
                         >
                             <option value="">Select an Event/Log</option>
-                            {events.map(event => (
-                                <option key={event.id} value={event.id}>{event.icon} {event.name}</option>
-                            ))}
+                            {events
+                                .filter(event => event.kind !== 'summary' || event.id === selectedEventId)
+                                .map(event => (
+                                    <option key={event.id} value={event.id}>{event.icon} {event.name}</option>
+                                ))}
                         </select>
                     </div>
 

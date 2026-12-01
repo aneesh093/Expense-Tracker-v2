@@ -89,6 +89,22 @@ export interface Category {
     defaultNote?: string;
 }
 
+/**
+ * What an event is for:
+ * - 'tracker': a place or theme you tag spends to (e.g. a city) — shows the running total
+ * - 'budget':  a trip or project with a budget — shows left / over budget
+ * - 'summary': builds itself from rules (e.g. credit card bill payments) — one entry per month
+ * Older events have no kind; it is inferred (budget if they have plan items, else tracker).
+ */
+export type EventKind = 'tracker' | 'budget' | 'summary';
+
+export interface SummaryRule {
+    source: 'card-payments' | 'categories';
+    accountIds?: string[];     // card-payments: which cards (empty = all credit cards)
+    categoryNames?: string[];  // categories: which expense categories
+    previousMonth?: boolean;   // count each entry as the previous month's (pay on 1 Dec -> Nov)
+}
+
 export interface Event {
     id: string;
     name: string;
@@ -102,6 +118,10 @@ export interface Event {
     showLogs?: boolean;
     showTransactions?: boolean;
     showPlans?: boolean;
+    kind?: EventKind;
+    budget?: number;                  // budget events: overall budget (else the plan items' total)
+    budgetBasis?: 'net' | 'gross';    // compare budget with spent minus money received back (net) or total spent
+    summaryRule?: SummaryRule;        // summary events
 }
 
 export interface Mandate {
