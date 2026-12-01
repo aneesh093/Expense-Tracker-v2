@@ -1,0 +1,111 @@
+
+import { createBrowserRouter, RouterProvider, Outlet, Navigate } from 'react-router-dom';
+import { useEffect, lazy } from 'react';
+import { Dashboard } from './pages/Dashboard';
+import { MobileLayout } from './components/Layout/MobileLayout';
+
+import { useFinanceStore } from './store/useFinanceStore';
+import { useBackupScheduler } from './hooks/useBackupScheduler';
+
+import { useAutoReport } from './hooks/useAutoReport';
+
+import { LockScreen } from './components/Security/LockScreen';
+
+// Route pages are code-split so the initial load only ships the dashboard
+const Accounts = lazy(() => import('./pages/Accounts').then((m) => ({ default: m.Accounts })));
+const AccountDetails = lazy(() => import('./pages/AccountDetails').then((m) => ({ default: m.AccountDetails })));
+const TransactionForm = lazy(() => import('./pages/TransactionForm').then((m) => ({ default: m.TransactionForm })));
+const Reports = lazy(() => import('./pages/Reports').then((m) => ({ default: m.Reports })));
+const ReportTransactions = lazy(() => import('./pages/ReportTransactions').then((m) => ({ default: m.ReportTransactions })));
+const Events = lazy(() => import('./pages/Events').then((m) => ({ default: m.Events })));
+const EventDetails = lazy(() => import('./pages/EventDetails').then((m) => ({ default: m.EventDetails })));
+const EventForm = lazy(() => import('./pages/EventForm').then((m) => ({ default: m.EventForm })));
+const LogForm = lazy(() => import('./pages/LogForm').then((m) => ({ default: m.LogForm })));
+const PlanForm = lazy(() => import('./pages/PlanForm').then((m) => ({ default: m.PlanForm })));
+const ReportSources = lazy(() => import('./pages/ReportSources').then((m) => ({ default: m.ReportSources })));
+const Settings = lazy(() => import('./pages/Settings').then((m) => ({ default: m.Settings })));
+const AppPreferences = lazy(() => import('./pages/AppPreferences').then((m) => ({ default: m.AppPreferences })));
+const AuditTrail = lazy(() => import('./pages/AuditTrail').then((m) => ({ default: m.AuditTrail })));
+const Categories = lazy(() => import('./pages/Categories').then((m) => ({ default: m.Categories })));
+const Mandates = lazy(() => import('./pages/Mandates').then((m) => ({ default: m.Mandates })));
+const BackupConfiguration = lazy(() => import('./pages/BackupConfiguration').then((m) => ({ default: m.BackupConfiguration })));
+const TransactionSettings = lazy(() => import('./pages/TransactionSettings').then((m) => ({ default: m.TransactionSettings })));
+const AccountOrderSettings = lazy(() => import('./pages/AccountOrderSettings').then((m) => ({ default: m.AccountOrderSettings })));
+const About = lazy(() => import('./pages/About').then((m) => ({ default: m.About })));
+const UserGuide = lazy(() => import('./pages/UserGuide').then((m) => ({ default: m.UserGuide })));
+const SecuritySettings = lazy(() => import('./pages/SecuritySettings').then((m) => ({ default: m.SecuritySettings })));
+
+function RootLayout() {
+  const isLocked = useFinanceStore((state) => state.isLocked);
+  return (
+    <>
+      {isLocked && <LockScreen />}
+      <Outlet />
+    </>
+  );
+}
+
+const router = createBrowserRouter([
+  {
+    element: <RootLayout />,
+    children: [
+      {
+        element: <MobileLayout />,
+        children: [
+          { path: '/', element: <Dashboard /> },
+          { path: '/accounts', element: <Accounts /> },
+          { path: '/accounts/:id', element: <AccountDetails /> },
+          { path: '/add', element: <TransactionForm /> },
+          { path: '/edit/:id', element: <TransactionForm /> },
+          { path: '/events', element: <Events /> },
+          { path: '/events/new', element: <EventForm /> },
+          { path: '/events/edit/:id', element: <EventForm /> },
+          { path: '/events/:id', element: <EventDetails /> },
+          { path: '/reports', element: <Reports /> },
+          { path: '/reports/transactions', element: <ReportTransactions /> },
+          { path: '/settings', element: <Settings /> },
+          { path: '/settings/preferences', element: <AppPreferences /> },
+          { path: '/settings/account-order', element: <AccountOrderSettings /> },
+          { path: '/settings/transactions', element: <TransactionSettings /> },
+          { path: '/settings/security', element: <SecuritySettings /> },
+          { path: '/settings/audit-trail', element: <AuditTrail /> },
+          { path: '/mandates', element: <Mandates /> },
+          { path: '/settings/backup', element: <BackupConfiguration /> },
+          { path: '/settings/about', element: <About /> },
+          { path: '/settings/user-guide', element: <UserGuide /> },
+          { path: '/logs/new', element: <LogForm /> },
+          { path: '/logs/edit/:id', element: <LogForm /> },
+          { path: '/plans/new', element: <PlanForm /> },
+          { path: '/plans/edit/:id', element: <PlanForm /> },
+          { path: '/settings/report-sources', element: <ReportSources /> },
+          { path: '/categories', element: <Categories /> },
+          { path: '*', element: <Navigate to="/" replace /> },
+        ],
+      },
+    ],
+  },
+]);
+
+function App() {
+  const initialize = useFinanceStore((state) => state.initialize);
+  const checkAndRunMandates = useFinanceStore((state) => state.checkAndRunMandates);
+
+  // Enable automatic daily backups
+  useBackupScheduler();
+
+  // Enable automatic monthly PDF reports
+  useAutoReport();
+
+  useEffect(() => {
+    // Initialize store from IndexedDB on app startup
+    const init = async () => {
+      await initialize();
+      await checkAndRunMandates();
+    };
+    init();
+  }, [initialize, checkAndRunMandates]);
+
+  return <RouterProvider router={router} />;
+}
+
+export default App;

@@ -1,0 +1,887 @@
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useFinanceStore } from '../store/useFinanceStore';
+import { useShallow } from 'zustand/react/shallow';
+import { type Transaction, type TransactionType } from '../types';
+import { ArrowLeft, ChevronDown, Check, Trash2 } from 'lucide-react';
+import { cn, generateId, formatCurrency } from '../lib/utils';
+import { useUnsavedChanges } from '../hooks/useUnsavedChanges';
+
+export function TransactionForm() {
+    const navigate = useNavigate();
+    const { id } = useParams();
+    const [searchParams] = useSearchParams();
+    const { accounts, categories, events, addTransaction, editTransaction, transactions, deleteTransaction, incomeIncludedAccountTypes, expenseIncludedAccountTypes } = useFinanceStore(useShallow((s) => ({ accounts: s.accounts, categories: s.categories, events: s.events, addTransaction: s.addTransaction, editTransaction: s.editTransaction, transactions: s.transactions, deleteTransaction: s.deleteTransaction, incomeIncludedAccountTypes: s.incomeIncludedAccountTypes, expenseIncludedAccountTypes: s.expenseIncludedAccountTypes })));
+
+    const [amount, setAmount] = useState('0');
+    const [type, setType] = useState<TransactionType>('expense');
+    const [selectedAccountId, setSelectedAccountId] = useState('');
+    const [toAccountId, setToAccountId] = useState('');
+    const [selectedCategory, setSelectedCategory] = useState(() => {
+        const sorted = categories.slice().sort((a, b) => a.name.localeCompare(b.name));
+        return sorted.find(c => c.type === 'expense')?.id || categories[0]?.id || '';
+    });
+    const [sectionId, setSectionId] = useState<string>('');
+    const [selectedEventId, setSelectedEventId] = useState<string>('');
+    const [note, setNote] = useState(() => {
+        const sorted = categories.slice().sort((a, b) => a.name.localeCompare(b.name));
+        const initCat = sorted.find(c => c.type === 'expense') || categories[0];
+        return initCat?.defaultNote || '';
+    });
+    const [transactionDate, setTransactionDate] = useState(() => {
+        const d = new Date();
+        const year = d.getFullYear();
+        const month = String(d.getMonth() + 1).padStart(2, '0');
+        const day = String(d.getDate()).padStart(2, '0');
+        return `${year}-${month}-${day}`;
+    });
+    const [excludeFromBalance, setExcludeFromBalance] = useState(false);
+    const [isBillPayment, setIsBillPayment] = useState(false);
+    const [isAdjustment, setIsAdjustment] = useState(false);
+    const [isEditing, setIsEditing] = useState(false);
+    const [showKeypad, setShowKeypad] = useState(false);
+    const [billImage, setBillImage] = useState<string | undefined>(undefined);
+    const [showFullBill, setShowFullBill] = useState(false);
+    const [isSaved, setIsSaved] = useState(false);
+    const [initialValues, setInitialValues] = useState<{
+        amount: string;
+        note: string;
+        accountId: string;
+        toAccountId: string;
+        type: TransactionType;
+        category: string;
+        date: string;
+        billImage?: string;
+    } | null>(null);
+
+    // Track whether the form has unsaved user input
+    const hasUnsavedChanges = useMemo(() => {
+        if (isSaved) return false;
+        // For new transactions: dirty if user entered an amount, custom note, or bill
+        if (!isEditing) {
+            const currentCat = categories.find(c => c.id === selectedCategory);
+            const isAutoNote = currentCat?.defaultNote && note.trim() === currentCat.defaultNote.trim();
+            const hasCustomNote = note.trim() !== '' && !isAutoNote;
+            return amount !== '0' || hasCustomNote || !!billImage;
+        }
+        // For editing: dirty if anything changed from initial loaded values
+        if (!initialValues) return false;
+        return (
+            amount !== initialValues.amount ||
+            note !== initialValues.note ||
+            type !== initialValues.type ||
+            selectedAccountId !== initialValues.accountId ||
+            toAccountId !== initialValues.toAccountId ||
+            selectedCategory !== initialValues.category ||
+            transactionDate !== initialValues.date ||
+            billImage !== initialValues.billImage
+        );
+    }, [amount, note, billImage, isEditing, isSaved, initialValues, type, selectedAccountId, toAccountId, selectedCategory, transactionDate]);
+
+    const { markAsSaved } = useUnsavedChanges(hasUnsavedChanges);
+
+    const getVisibleAccounts = useCallback((currentType: TransactionType) => {
+        let list = accounts;
+        if (currentType !== 'transfer') {
+            const includedTypes = currentType === 'income'
+                ? incomeIncludedAccountTypes
+                : expenseIncludedAccountTypes;
+
+            list = accounts.filter(acc =>
+                !includedTypes || includedTypes.includes(acc.type)
+            );
+        }
+        return list.slice().sort((a, b) => a.name.localeCompare(b.name));
+    }, [accounts, incomeIncludedAccountTypes, expenseIncludedAccountTypes]);
+
+    const loadedTxIdRef = useRef<string | null>(null);
+
+    // Load existing transaction for editing once per transaction id
+    useEffect(() => {
+        if (!id) {
+            loadedTxIdRef.current = null;
+            return;
+        }
+
+        if (loadedTxIdRef.current === id) return;
+
+        const transaction = transactions.find(t => t.id === id);
+        if (transaction) {
+            loadedTxIdRef.current = id;
+            setAmount(transaction.amount.toString());
+            setType(transaction.type);
+            setSelectedAccountId(transaction.accountId);
+            if (transaction.type === 'transfer') {
+                setToAccountId(transaction.toAccountId || '');
+            }
+            const category = categories.find(c => c.name === transaction.category);
+            const categoryId = category ? category.id : (categories[0]?.id || '');
+            setSelectedCategory(categoryId);
+            setSectionId(transaction.sectionId || '');
+            setSelectedEventId(transaction.eventId || '');
+            setNote(transaction.note || '');
+            let formattedDate = '';
+            if (transaction.date) {
+                const d = new Date(transaction.date);
+                const year = d.getFullYear();
+                const month = String(d.getMonth() + 1).padStart(2, '0');
+                const day = String(d.getDate()).padStart(2, '0');
+                formattedDate = `${year}-${month}-${day}`;
+            } else {
+                const d = new Date();
+                const year = d.getFullYear();
+                const month = String(d.getMonth() + 1).padStart(2, '0');
+                const day = String(d.getDate()).padStart(2, '0');
+                formattedDate = `${year}-${month}-${day}`;
+            }
+            setTransactionDate(formattedDate);
+            setExcludeFromBalance(!!transaction.excludeFromBalance);
+            setIsBillPayment(!!transaction.isBillPayment);
+            setIsAdjustment(!!transaction.isAdjustment);
+            setBillImage(transaction.billImage);
+            setIsEditing(true);
+            setInitialValues({
+                amount: transaction.amount.toString(),
+                note: transaction.note || '',
+                accountId: transaction.accountId,
+                toAccountId: transaction.type === 'transfer' ? (transaction.toAccountId || '') : '',
+                type: transaction.type,
+                category: categoryId,
+                date: formattedDate,
+                billImage: transaction.billImage,
+            });
+        }
+    }, [id, transactions, categories]);
+
+    // Pre-fill defaults for NEW transactions only
+    useEffect(() => {
+        if (id) return; // Don't run auto-selection logic if editing
+
+        // Pre-fill from URL params
+        const eventIdParam = searchParams.get('eventId');
+        const accountIdParam = searchParams.get('accountId');
+
+        if (eventIdParam) setSelectedEventId(eventIdParam);
+
+        // Final account selection logic for NEW transactions
+        const currentVisible = getVisibleAccounts(type);
+        if (accountIdParam) {
+            setSelectedAccountId(accountIdParam);
+        } else if (currentVisible.length > 0 && (!selectedAccountId || !currentVisible.some(a => a.id === selectedAccountId))) {
+            setSelectedAccountId(currentVisible[0].id);
+        }
+
+        // Final category selection logic for NEW transactions
+        const sortedCategories = categories.slice().sort((a, b) => a.name.localeCompare(b.name));
+        const activeCategoryObj = categories.find(c => c.id === selectedCategory);
+        if (!selectedCategory || !activeCategoryObj || activeCategoryObj.type !== type) {
+            const firstValidCategory = sortedCategories.find(c => c.type === type);
+            if (firstValidCategory) {
+                setSelectedCategory(firstValidCategory.id);
+                setNote(prevNote => {
+                    if (!prevNote.trim() && firstValidCategory.defaultNote) {
+                        return firstValidCategory.defaultNote.trim();
+                    }
+                    return prevNote;
+                });
+            } else {
+                setSelectedCategory('');
+            }
+        }
+    }, [id, searchParams, type, getVisibleAccounts, categories, selectedAccountId, selectedCategory]);
+
+    const visibleAccounts = getVisibleAccounts(type);
+
+    // Ensure selected account is visible in dropdown (for editing historical data or deep links)
+    const accountsToList = (isEditing && selectedAccountId && !visibleAccounts.find(a => a.id === selectedAccountId))
+        ? [accounts.find(a => a.id === selectedAccountId)!].concat(visibleAccounts).filter(Boolean)
+        : visibleAccounts;
+
+    const handleCategoryChange = (newCatId: string) => {
+        const nextCategory = categories.find(c => c.id === newCatId);
+        setSelectedCategory(newCatId);
+
+        const nextDefaultNote = nextCategory?.defaultNote?.trim() || '';
+
+        if (!isEditing) {
+            setNote(nextDefaultNote);
+        } else {
+            const prevCategory = categories.find(c => c.id === selectedCategory);
+            const noteTrimmed = note.trim();
+            const prevDefaultNote = prevCategory?.defaultNote?.trim();
+
+            if (!noteTrimmed || (prevDefaultNote && noteTrimmed === prevDefaultNote)) {
+                setNote(nextDefaultNote);
+            }
+        }
+    };
+
+    const handleTypeChange = (newType: TransactionType) => {
+        setType(newType);
+
+        // Validate Account
+        const newVisible = getVisibleAccounts(newType);
+        // If current selected account is not valid for new type, switch it.
+        if (selectedAccountId && !newVisible.find(a => a.id === selectedAccountId)) {
+            if (newVisible.length > 0) {
+                setSelectedAccountId(newVisible[0].id);
+                setSectionId('');
+            } else {
+                setSelectedAccountId('');
+                setSectionId('');
+            }
+        } else if (!selectedAccountId && newVisible.length > 0) {
+            setSelectedAccountId(newVisible[0].id);
+            setSectionId('');
+        }
+
+        // Validate Category
+        // Always reset category to valid one for new type unless it matches
+        const sortedCategories = categories.slice().sort((a, b) => a.name.localeCompare(b.name));
+        const currentCategory = categories.find(c => c.id === selectedCategory);
+        let nextCatId = selectedCategory;
+        if (currentCategory && currentCategory.type !== newType) {
+            const firstValidCategory = sortedCategories.find(c => c.type === newType);
+            nextCatId = firstValidCategory ? firstValidCategory.id : '';
+        } else if (!selectedCategory) {
+            const firstValidCategory = sortedCategories.find(c => c.type === newType);
+            if (firstValidCategory) {
+                nextCatId = firstValidCategory.id;
+            }
+        }
+
+        if (nextCatId !== selectedCategory) {
+            handleCategoryChange(nextCatId);
+        }
+    };
+
+    // Keypad logic
+    const handleNumberClick = (num: string) => {
+        if (amount === '0' && num !== '.') {
+            setAmount(num);
+        } else {
+            if (num === '.' && amount.includes('.')) return;
+            // Limit decimal places to 2
+            if (amount.includes('.') && amount.split('.')[1].length >= 2) return;
+            setAmount(prev => prev + num);
+        }
+    };
+
+    const [showSuccess, setShowSuccess] = useState(false);
+
+    const monthlyCategorySpending = useMemo(() => {
+        if (type !== 'expense' || !selectedCategory) return { total: 0, cc: 0 };
+        const category = categories.find(c => c.id === selectedCategory);
+        if (!category) return { total: 0, cc: 0 };
+
+        const now = new Date();
+        const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+
+        return transactions
+            .filter(t =>
+                t.type === 'expense' &&
+                t.category === category.name &&
+                new Date(t.date) >= startOfMonth &&
+                t.id !== id
+            )
+            .reduce((acc, t) => {
+                acc.total += t.amount;
+                const account = accounts.find(a => a.id === t.accountId);
+                if (account?.type === 'credit') acc.cc += t.amount;
+                return acc;
+            }, { total: 0, cc: 0 });
+    }, [transactions, selectedCategory, type, id, categories, accounts]);
+
+    const activeCategory = categories.find(c => c.id === selectedCategory);
+    const selectedAccount = accounts.find(a => a.id === selectedAccountId);
+    const targetAccount = accounts.find(a => a.id === toAccountId);
+    const isCreditCard = selectedAccount?.type === 'credit';
+    const isLoanAccount = selectedAccount?.type === 'loan';
+    const isToCreditCard = targetAccount?.type === 'credit';
+    const isBalanceRestricted = !isCreditCard && !isLoanAccount;
+
+    const existingTransaction = useMemo(() => {
+        return isEditing && id ? transactions.find(t => t.id === id) : null;
+    }, [isEditing, id, transactions]);
+
+    const availableBalance = useMemo(() => {
+        if (!selectedAccount || !isBalanceRestricted) return Infinity;
+
+        // Account base balance (revert previous expense if editing this account)
+        let accBal = selectedAccount.balance;
+        if (existingTransaction && !existingTransaction.excludeFromBalance && existingTransaction.type === 'expense' && existingTransaction.accountId === selectedAccountId) {
+            accBal += existingTransaction.amount;
+        }
+
+        // Section balance if a section is selected
+        if (sectionId && selectedAccount.sections) {
+            const selectedSection = selectedAccount.sections.find(s => s.id === sectionId);
+            if (selectedSection) {
+                let secBal = selectedSection.amount;
+                if (existingTransaction && !existingTransaction.excludeFromBalance && existingTransaction.type === 'expense' && existingTransaction.accountId === selectedAccountId && existingTransaction.sectionId === sectionId) {
+                    secBal += existingTransaction.amount;
+                }
+                return Math.min(accBal, secBal);
+            }
+        }
+
+        return accBal;
+    }, [selectedAccount, isBalanceRestricted, existingTransaction, selectedAccountId, sectionId]);
+
+    const parsedAmount = parseFloat(amount || '0');
+    const isOverBalance = type === 'expense' && !excludeFromBalance && isBalanceRestricted && parsedAmount > availableBalance;
+
+    const isOverLimit = type === 'expense' && (
+        (activeCategory?.limit && (monthlyCategorySpending.total + parsedAmount) > activeCategory.limit) ||
+        (isCreditCard && activeCategory?.ccLimit && (monthlyCategorySpending.cc + parsedAmount) > activeCategory.ccLimit)
+    );
+
+    const isOverCCLimit = isCreditCard && activeCategory?.ccLimit && (monthlyCategorySpending.cc + parsedAmount) > activeCategory.ccLimit;
+
+    const handleDelete = () => {
+        if (amount.length === 1) {
+            setAmount('0');
+        } else {
+            setAmount(prev => prev.slice(0, -1));
+        }
+    };
+
+    const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+        const file = e.target.files?.[0];
+        if (file) {
+            if (file.size > 2 * 1024 * 1024) {
+                alert("File size must be less than 2MB.");
+                return;
+            }
+            const reader = new FileReader();
+            reader.onloadend = () => {
+                setBillImage(reader.result as string);
+            };
+            reader.readAsDataURL(file);
+        }
+    };
+
+    const handleSubmit = () => {
+        const value = parseFloat(amount);
+        if (value <= 0) return;
+        if (!selectedAccountId) {
+            alert("Please create an account first!"); // Simple validation
+            return;
+        }
+        if (isOverBalance) {
+            alert(`Expense amount exceeds the available balance of ${formatCurrency(availableBalance)}.`);
+            return;
+        }
+        if (type === 'transfer') {
+            if (!toAccountId) {
+                alert("Please select a destination account!");
+                return;
+            }
+            if (toAccountId === selectedAccountId) {
+                alert("Source and destination accounts must be different!");
+                return;
+            }
+        }
+
+        const categoryName = type === 'transfer'
+            ? 'Transfer'
+            : (categories.find(c => c.id === selectedCategory)?.name || 'Uncategorized');
+
+        const transactionData: Transaction = {
+            id: isEditing && id ? id : generateId(),
+            accountId: selectedAccountId,
+            toAccountId: type === 'transfer' ? toAccountId : undefined,
+            amount: value,
+            type,
+            category: categoryName,
+            date: new Date(transactionDate + 'T' + new Date().toTimeString().slice(0, 8)).toISOString(),
+            note,
+            eventId: selectedEventId || undefined,
+            sectionId: sectionId || undefined,
+            excludeFromBalance,
+            isBillPayment: type === 'transfer' && isToCreditCard ? isBillPayment : undefined,
+            isAdjustment: type === 'expense' && isCreditCard ? isAdjustment : undefined,
+            billImage: type === 'expense' ? billImage : undefined
+        };
+
+        if (isEditing && id) {
+            editTransaction(id, transactionData);
+            setInitialValues({
+                amount: value.toString(),
+                note,
+                accountId: selectedAccountId,
+                toAccountId: type === 'transfer' ? toAccountId : '',
+                type,
+                category: selectedCategory,
+                date: transactionDate,
+                billImage: type === 'expense' ? billImage : undefined,
+            });
+        } else {
+            addTransaction(transactionData);
+            setAmount('0');
+            setBillImage(undefined);
+        }
+
+        setIsSaved(true);
+        setShowSuccess(true);
+        setTimeout(() => setShowSuccess(false), 3000);
+    };
+
+    const handleDeleteTransaction = () => {
+        if (id && confirm('Are you sure you want to delete this transaction?')) {
+            markAsSaved();
+            deleteTransaction(id);
+            setIsSaved(true);
+            navigate(-1);
+        }
+    };
+
+    return (
+        <div className="flex flex-col h-screen bg-white pb-20 overflow-y-auto no-scrollbar">
+            {/* Header */}
+            <header className="flex items-center justify-between p-4 sticky top-0 bg-white z-10">
+                <button onClick={() => navigate(-1)} className="p-2 -ml-2 text-gray-600">
+                    <ArrowLeft size={24} />
+                </button>
+                <div className="flex bg-gray-100 rounded-lg p-1">
+                    <button
+                        onClick={() => handleTypeChange('expense')}
+                        className={cn("px-4 py-1.5 rounded-md text-sm font-medium transition-colors", type === 'expense' ? "bg-white text-gray-900 shadow-sm" : "text-gray-500")}
+                    >
+                        Expense
+                    </button>
+                    <button
+                        onClick={() => handleTypeChange('income')}
+                        className={cn("px-4 py-1.5 rounded-md text-sm font-medium transition-colors", type === 'income' ? "bg-white text-gray-900 shadow-sm" : "text-gray-500")}
+                    >
+                        Income
+                    </button>
+                    <button
+                        onClick={() => handleTypeChange('transfer')}
+                        className={cn("px-4 py-1.5 rounded-md text-sm font-medium transition-colors", type === 'transfer' ? "bg-white text-gray-900 shadow-sm" : "text-gray-500")}
+                    >
+                        Transfer
+                    </button>
+                </div>
+                {isEditing ? (
+                    <button onClick={handleDeleteTransaction} className="p-2 -mr-2 text-red-500">
+                        <Trash2 size={24} />
+                    </button>
+                ) : (
+                    <div className="w-10" />
+                )}
+            </header>
+
+            {/* Amount Display */}
+            <div className="flex-shrink-0 flex flex-col justify-center items-center p-6">
+                <p className="text-gray-400 font-medium mb-2">Amount</p>
+                <div
+                    onClick={() => setShowKeypad(true)}
+                    className={cn(
+                        "text-5xl font-bold tracking-tight flex items-center cursor-pointer hover:opacity-80 transition-opacity decoration-blue-500 underline decoration-2 underline-offset-8 decoration-dashed",
+                        isOverBalance ? "text-red-600 decoration-red-500" : "text-gray-900"
+                    )}
+                >
+                    <span className={cn("text-3xl mr-1", isOverBalance ? "text-red-400" : "text-gray-400")}>₹</span>
+                    {amount}
+                </div>
+                {isOverBalance && (
+                    <div className="mt-4 px-4 py-2 border rounded-lg flex items-center space-x-2 animate-in fade-in zoom-in duration-200 bg-red-50 border-red-200">
+                        <div className="w-2 h-2 rounded-full animate-pulse bg-red-500 flex-shrink-0" />
+                        <p className="text-[11px] font-bold uppercase tracking-tight text-red-700">
+                            Expense exceeds available balance of {formatCurrency(availableBalance)}
+                        </p>
+                    </div>
+                )}
+                {isOverLimit && activeCategory && (
+                    <div className={cn(
+                        "mt-4 px-4 py-2 border rounded-lg flex items-center space-x-2 animate-in fade-in zoom-in duration-200",
+                        isOverCCLimit ? "bg-indigo-50 border-indigo-100" : "bg-orange-50 border-orange-100"
+                    )}>
+                        <div className={cn(
+                            "w-2 h-2 rounded-full animate-pulse",
+                            isOverCCLimit ? "bg-indigo-500" : "bg-orange-500"
+                        )} />
+                        <p className={cn(
+                            "text-[11px] font-bold uppercase tracking-tight",
+                            isOverCCLimit ? "text-indigo-700" : "text-orange-700"
+                        )}>
+                            Warning: Exceeds {activeCategory.name} {isOverCCLimit ? 'CC' : 'global'} limit of ₹{new Intl.NumberFormat('en-IN').format(isOverCCLimit ? activeCategory.ccLimit! : activeCategory.limit!)}
+                        </p>
+                    </div>
+                )}
+            </div>
+
+            {/* Form Fields */}
+            <div className="px-4 space-y-3 mb-6">
+                {/* Account Select */}
+                <div className="bg-gray-50 p-4 rounded-xl space-y-1">
+                    <div className="flex items-center justify-between">
+                        <span className="text-gray-500 text-sm font-medium">Account</span>
+                        <div className="relative">
+                            <select
+                                value={selectedAccountId}
+                                onChange={(e) => {
+                                    setSelectedAccountId(e.target.value);
+                                    setSectionId('');
+                                }}
+                                className="appearance-none bg-transparent font-medium text-gray-900 pr-8 text-right focus:outline-none cursor-pointer"
+                            >
+                                {accountsToList
+                                    .slice()
+                                    .sort((a, b) => a.name.localeCompare(b.name))
+                                    .map(acc => (
+                                        <option key={acc.id} value={acc.id}>
+                                            {acc.name}
+                                        </option>
+                                    ))}
+                            </select>
+                            <ChevronDown size={16} className="absolute right-0 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+                        </div>
+                    </div>
+                    {selectedAccount && isBalanceRestricted && (
+                        <div className="flex justify-between items-center pt-1 border-t border-gray-200/60 text-xs">
+                            <span className="text-gray-400">Available Balance</span>
+                            <span className={cn(
+                                "font-semibold",
+                                availableBalance <= 0 ? "text-red-500" : "text-gray-700"
+                            )}>
+                                {formatCurrency(availableBalance)}
+                            </span>
+                        </div>
+                    )}
+                </div>
+
+                {/* Section Select */}
+                {selectedAccount?.sections && selectedAccount.sections.length > 0 && (
+                    <div className="flex items-center justify-between bg-gray-50 p-4 rounded-xl animate-in fade-in zoom-in duration-200">
+                        <span className="text-gray-500 text-sm font-medium">Section</span>
+                        <div className="relative">
+                            <select
+                                value={sectionId}
+                                onChange={(e) => setSectionId(e.target.value)}
+                                className="appearance-none bg-transparent font-medium text-gray-900 pr-8 text-right focus:outline-none cursor-pointer"
+                            >
+                                <option value="">None</option>
+                                {selectedAccount.sections.map(sec => (
+                                    <option key={sec.id} value={sec.id}>{sec.name} ({formatCurrency(sec.amount)})</option>
+                                ))}
+                            </select>
+                            <ChevronDown size={16} className="absolute right-0 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+                        </div>
+                    </div>
+                )}
+
+                {/* Category Select OR To Account Select */}
+                {type === 'transfer' ? (
+                    <div className="flex items-center justify-between bg-gray-50 p-4 rounded-xl">
+                        <span className="text-gray-500 text-sm font-medium">To Account</span>
+                        <div className="relative">
+                            <select
+                                value={toAccountId}
+                                onChange={(e) => setToAccountId(e.target.value)}
+                                className="appearance-none bg-transparent font-medium text-gray-900 pr-8 text-right focus:outline-none"
+                            >
+                                <option value="" disabled>Select Account</option>
+                                {accounts
+                                    .filter(acc => acc.id !== selectedAccountId)
+                                    .sort((a, b) => a.name.localeCompare(b.name))
+                                    .map(acc => (
+                                        <option key={acc.id} value={acc.id}>{acc.name}</option>
+                                    ))}
+                            </select>
+                            <ChevronDown size={16} className="absolute right-0 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+                        </div>
+                    </div>
+                ) : (
+                    <div className="flex items-center justify-between bg-gray-50 p-4 rounded-xl">
+                        <span className="text-gray-500 text-sm font-medium">Category</span>
+                        <div className="relative">
+                            <select
+                                value={selectedCategory}
+                                onChange={(e) => handleCategoryChange(e.target.value)}
+                                className="appearance-none bg-transparent font-medium text-gray-900 pr-8 text-right focus:outline-none cursor-pointer"
+                            >
+                                {categories
+                                    .filter(cat => cat.type === type)
+                                    .sort((a, b) => a.name.localeCompare(b.name))
+                                    .map(cat => (
+                                        <option key={cat.id} value={cat.id}>{cat.name}</option>
+                                    ))
+                                }
+                            </select>
+                            <ChevronDown size={16} className="absolute right-0 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+                        </div>
+                    </div>
+                )}
+
+                {/* Bill Payment Toggle for CC Transfers */}
+                {type === 'transfer' && isToCreditCard && (
+                    <div className="bg-purple-50/50 border border-purple-100 p-4 rounded-2xl">
+                        <div className="flex items-center justify-between">
+                            <div className="flex flex-col">
+                                <span className="text-purple-900 text-sm font-bold">Bill Payment</span>
+                                <span className="text-purple-600 text-[11px] font-medium leading-tight">Mark this as a credit card bill payment</span>
+                            </div>
+                            <button
+                                onClick={() => setIsBillPayment(!isBillPayment)}
+                                className={cn(
+                                    "relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none",
+                                    isBillPayment ? "bg-purple-600" : "bg-gray-200"
+                                )}
+                            >
+                                <span
+                                    className={cn(
+                                        "inline-block h-4 w-4 transform rounded-full bg-white transition-transform",
+                                        isBillPayment ? "translate-x-6" : "translate-x-1"
+                                    )}
+                                />
+                            </button>
+                        </div>
+                    </div>
+                )}
+
+                {/* Adjustment Transaction Toggle for CC Expenses */}
+                {type === 'expense' && isCreditCard && (
+                    <div className="bg-amber-50/50 border border-amber-100 p-4 rounded-2xl">
+                        <div className="flex items-center justify-between">
+                            <div className="flex flex-col">
+                                <span className="text-amber-900 text-sm font-bold">Adjustment Transaction</span>
+                                <span className="text-amber-600 text-[11px] font-medium leading-tight">Add this charge to the billed amount</span>
+                            </div>
+                            <button
+                                onClick={() => setIsAdjustment(!isAdjustment)}
+                                className={cn(
+                                    "relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none",
+                                    isAdjustment ? "bg-amber-500" : "bg-gray-200"
+                                )}
+                            >
+                                <span
+                                    className={cn(
+                                        "inline-block h-4 w-4 transform rounded-full bg-white transition-transform",
+                                        isAdjustment ? "translate-x-6" : "translate-x-1"
+                                    )}
+                                />
+                            </button>
+                        </div>
+                        {isAdjustment && (
+                            <p className="text-[10px] text-amber-500 italic mt-1 leading-tight">
+                                * This charge will be added to the current billed amount instead of unbilled.
+                            </p>
+                        )}
+                    </div>
+                )}
+
+                {/* Date Picker */}
+                <div className="flex items-center justify-between bg-gray-50 p-4 rounded-xl">
+                    <span className="text-gray-500 text-sm font-medium">Date</span>
+                    <input
+                        type="date"
+                        value={transactionDate}
+                        onChange={(e) => setTransactionDate(e.target.value)}
+                        className="bg-transparent text-right font-medium text-gray-900 focus:outline-none appearance-none cursor-pointer"
+                        max={(() => {
+                            const d = new Date();
+                            const year = d.getFullYear();
+                            const month = String(d.getMonth() + 1).padStart(2, '0');
+                            const day = String(d.getDate()).padStart(2, '0');
+                            return `${year}-${month}-${day}`;
+                        })()}
+                    />
+                </div>
+
+                {/* Note Input */}
+                <div className="flex items-center justify-between bg-gray-50 p-4 rounded-xl">
+                    <span className="text-gray-500 text-sm font-medium">Note</span>
+                    <input
+                        type="text"
+                        placeholder="Add a note..."
+                        value={note}
+                        onChange={(e) => setNote(e.target.value)}
+                        className="bg-transparent text-right font-medium text-gray-900 placeholder-gray-400 focus:outline-none w-1/2"
+                    />
+                </div>
+
+                {/* Bill Attachment (Only for Expense type) */}
+                {type === 'expense' && (
+                    <div className="bg-gray-50 border border-gray-100 p-4 rounded-xl space-y-3">
+                        <div className="flex items-center justify-between">
+                            <div className="flex flex-col">
+                                <span className="text-gray-500 text-sm font-medium">Attach Bill</span>
+                                <span className="text-gray-400 text-[10px] font-medium leading-tight">Optional proof of expense</span>
+                            </div>
+                            {billImage ? (
+                                <button
+                                    type="button"
+                                    onClick={() => setBillImage(undefined)}
+                                    className="text-xs text-red-500 font-bold hover:text-red-700 transition-colors"
+                                >
+                                    Remove Bill
+                                </button>
+                            ) : (
+                                <label className="cursor-pointer bg-blue-50 text-blue-600 hover:bg-blue-100 px-3 py-1.5 rounded-lg text-xs font-bold transition-all active:scale-95">
+                                    <span>Choose File</span>
+                                    <input
+                                        type="file"
+                                        accept="image/*"
+                                        className="hidden"
+                                        onChange={handleFileChange}
+                                    />
+                                </label>
+                            )}
+                        </div>
+
+                        {billImage && (
+                            <div className="relative group rounded-xl overflow-hidden border border-gray-200 w-fit max-w-full">
+                                <img
+                                    src={billImage}
+                                    alt="Bill attachment"
+                                    className="max-h-40 rounded-xl object-contain cursor-pointer hover:opacity-90 transition-opacity"
+                                    onClick={() => setShowFullBill(true)}
+                                />
+                                <div className="text-[10px] text-gray-400 mt-1 text-center italic">
+                                    Click image to enlarge
+                                </div>
+                            </div>
+                        )}
+                    </div>
+                )}
+
+                {/* Event Select */}
+                <div className="flex items-center justify-between bg-gray-50 p-4 rounded-xl">
+                    <span className="text-gray-500 text-sm font-medium">Event/Log</span>
+                    <div className="relative">
+                        <select
+                            value={selectedEventId}
+                            onChange={(e) => setSelectedEventId(e.target.value)}
+                            className="appearance-none bg-transparent font-medium text-gray-900 pr-8 text-right focus:outline-none"
+                        >
+                            <option value="">None</option>
+                            {events
+                                .filter(event => {
+                                    if (event.id === selectedEventId) return true;
+                                    if (!event.endDate) return true;
+                                    const end = new Date(event.endDate);
+                                    end.setHours(23, 59, 59, 999);
+                                    return end >= new Date();
+                                })
+                                .slice()
+                                .sort((a, b) => a.name.localeCompare(b.name))
+                                .map(event => (
+                                    <option key={event.id} value={event.id}>{event.name}</option>
+                                ))}
+                        </select>
+                        <ChevronDown size={16} className="absolute right-0 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+                    </div>
+                </div>
+
+                {/* Balance Exclusion Toggle */}
+                <div className="bg-blue-50/50 border border-blue-100 p-4 rounded-2xl">
+                    <div className="flex items-center justify-between mb-2">
+                        <div className="flex flex-col">
+                            <span className="text-blue-900 text-sm font-bold">Manual Transaction</span>
+                            <span className="text-blue-600 text-[11px] font-medium leading-tight">Does not affect account balance</span>
+                        </div>
+                        <button
+                            onClick={() => setExcludeFromBalance(!excludeFromBalance)}
+                            className={cn(
+                                "relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none",
+                                excludeFromBalance ? "bg-blue-600" : "bg-gray-200"
+                            )}
+                        >
+                            <span
+                                className={cn(
+                                    "inline-block h-4 w-4 transform rounded-full bg-white transition-transform",
+                                    excludeFromBalance ? "translate-x-6" : "translate-x-1"
+                                )}
+                            />
+                        </button>
+                    </div>
+                    {excludeFromBalance && (
+                        <p className="text-[10px] text-blue-500 italic mt-1 leading-tight">
+                            * Useful for past transactions, cash expenses already paid, or tracking costs in events without affecting your digital balances.
+                        </p>
+                    )}
+                </div>
+            </div>
+
+            {/* Number Pad Popup */}
+            {showKeypad && (
+                <>
+                    <div className="fixed inset-0 bg-black/20 z-40" onClick={() => setShowKeypad(false)} />
+                    <div className="fixed bottom-0 left-0 right-0 bg-white z-50 rounded-t-3xl p-4 shadow-[0_-4px_20px_rgba(0,0,0,0.1)] animate-in slide-in-from-bottom duration-200">
+                        <div className="flex justify-end mb-2">
+                            <button
+                                onClick={() => setShowKeypad(false)}
+                                className="px-4 py-2 bg-blue-100 text-blue-600 rounded-full font-bold text-sm"
+                            >
+                                Done
+                            </button>
+                        </div>
+                        <div className="grid grid-cols-3 gap-2">
+                            {[1, 2, 3, 4, 5, 6, 7, 8, 9, '.', 0].map((num) => (
+                                <button
+                                    key={num}
+                                    onClick={() => handleNumberClick(num.toString())}
+                                    className="h-16 rounded-xl text-2xl font-semibold text-gray-900 bg-gray-50 active:bg-gray-200 transition-colors"
+                                >
+                                    {num}
+                                </button>
+                            ))}
+                            <button
+                                onClick={handleDelete}
+                                className="h-16 rounded-xl flex items-center justify-center text-gray-900 bg-gray-50 active:bg-gray-200 transition-colors"
+                            >
+                                <ArrowLeft size={24} />
+                            </button>
+                        </div>
+                    </div>
+                </>
+            )}
+
+            <div className="px-4 pb-4 mt-auto space-y-3">
+                {showSuccess && (
+                    <div className="bg-green-100 text-green-700 px-4 py-2 rounded-xl text-sm font-bold flex items-center justify-center animate-in fade-in slide-in-from-bottom-2 duration-300">
+                        <Check size={16} className="mr-2" />
+                        Transaction Saved Successfully!
+                    </div>
+                )}
+                <button
+                    onClick={handleSubmit}
+                    disabled={isOverBalance}
+                    className={cn(
+                        "w-full font-bold py-4 rounded-xl shadow-lg transition-all flex items-center justify-center space-x-2",
+                        isOverBalance
+                            ? "bg-gray-300 text-gray-500 cursor-not-allowed shadow-none"
+                            : "bg-blue-600 text-white active:scale-[0.98]"
+                    )}
+                >
+                    <Check size={20} />
+                    <span>{isEditing ? 'Update Transaction' : 'Save Transaction'}</span>
+                </button>
+            </div>
+
+            {/* Full-size Bill Modal */}
+            {showFullBill && billImage && (
+                <div className="fixed inset-0 bg-black/85 z-[100] flex flex-col items-center justify-center p-4 animate-in fade-in duration-200" onClick={() => setShowFullBill(false)}>
+                    <div className="absolute top-4 right-4 flex space-x-2">
+                        <button
+                            onClick={() => setShowFullBill(false)}
+                            className="bg-white/20 text-white hover:bg-white/35 px-4 py-2 rounded-full font-bold text-sm transition-all"
+                        >
+                            Close
+                        </button>
+                    </div>
+                    <div className="max-w-full max-h-[80vh] overflow-auto flex items-center justify-center" onClick={(e) => e.stopPropagation()}>
+                        <img
+                            src={billImage}
+                            alt="Full Bill"
+                            className="max-w-full max-h-[80vh] object-contain rounded-lg shadow-2xl"
+                        />
+                    </div>
+                </div>
+            )}
+
+        </div>
+    );
+}
