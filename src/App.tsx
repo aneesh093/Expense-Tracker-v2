@@ -10,6 +10,7 @@ import { useBackupScheduler } from './hooks/useBackupScheduler';
 import { useAutoReport } from './hooks/useAutoReport';
 
 import { LockScreen } from './components/Security/LockScreen';
+import { NoticeBanner } from './components/NoticeBanner';
 
 // Route pages are code-split so the initial load only ships the dashboard
 const Accounts = lazy(() => import('./pages/Accounts').then((m) => ({ default: m.Accounts })));
@@ -40,6 +41,7 @@ function RootLayout() {
   return (
     <>
       {isLocked && <LockScreen />}
+      <NoticeBanner />
       <Outlet />
     </>
   );

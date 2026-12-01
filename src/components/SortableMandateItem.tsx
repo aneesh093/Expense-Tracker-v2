@@ -5,6 +5,12 @@ import { useState } from 'react';
 import { cn } from '../lib/utils';
 import { type Mandate, type Account } from '../types';
 
+// "2026-12-05" -> "Dec 2026"
+const monthLabel = (ymd: string) => {
+    const [y, m] = ymd.split('-').map(Number);
+    return new Date(y, m - 1, 1).toLocaleDateString('en-IN', { month: 'short', year: 'numeric' });
+};
+
 interface SortableMandateItemProps {
     mandate: Mandate;
     accounts: Account[];
@@ -171,14 +177,14 @@ export function SortableMandateItem({
                             return (
                                 <span className="text-[10px] text-green-600 flex items-center bg-green-50 px-1.5 py-0.5 rounded">
                                     <CheckCircle size={10} className="mr-1" />
-                                    Run: {mandate.lastRunDate!.split('-').slice(1).join('/')}
+                                    Paid for {monthLabel(mandate.lastRunDate!)}
                                 </span>
                             );
                         } else if (hasSkipped) {
                             return (
                                 <span className="text-[10px] text-amber-600 flex items-center bg-amber-50 px-1.5 py-0.5 rounded">
                                     <XCircle size={10} className="mr-1" />
-                                    Skipped: {mandate.lastSkippedDate!.split('-').slice(1).join('/')}
+                                    Skipped {monthLabel(mandate.lastSkippedDate!)}
                                 </span>
                             );
                         }

@@ -384,7 +384,7 @@ export function ReportTransactions() {
                                             <span className="truncate max-w-[80px]">{t.category}</span>
                                             <span>•</span>
                                             <span className="truncate max-w-[80px]">
-                                                {accounts.find(a => a.id === t.accountId)?.name || 'Unknown'}
+                                                {accounts.find(a => a.id === t.accountId)?.name || 'Deleted account'}
                                             </span>
                                         </div>
                                     </div>

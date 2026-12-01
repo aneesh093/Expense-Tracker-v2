@@ -243,6 +243,14 @@ export function Accounts() {
             return;
         }
 
+        // Sections are parts of the balance, so together they can't exceed it
+        const sectionTotal = sections.reduce((sum, s) => sum + (Number(s.amount) || 0), 0);
+        const balanceValue = parseFloat(balance) || 0;
+        if (type !== 'credit' && type !== 'loan' && sections.length > 0 && sectionTotal > balanceValue + 0.005) {
+            alert(`Sections add up to ${sectionTotal.toLocaleString('en-IN')}, which is more than the balance of ${balanceValue.toLocaleString('en-IN')}. Lower a section or raise the balance.`);
+            return;
+        }
+
         const accountData: Partial<Account> = {
             name,
             subName,
@@ -738,6 +746,11 @@ export function Accounts() {
                                 </div>
                             )}
 
+                            {type === 'credit' ? (
+                                <p className="text-xs text-gray-500 bg-gray-50 rounded-xl p-3">
+                                    The amount owed on a card is worked out from its transactions (billed + unbilled), so there's no balance to enter.
+                                </p>
+                            ) : (
                             <div>
                                 <label className="block text-sm font-medium text-gray-700 mb-1">
                                     {type === 'loan' ? 'Outstanding Balance' : (type === 'stock' || type === 'mutual-fund' ? 'Invested Amount' : 'Balance')}
@@ -750,6 +763,7 @@ export function Accounts() {
                                     className="w-full p-3 bg-gray-50 rounded-xl border-none focus:ring-2 focus:ring-blue-500"
                                 />
                             </div>
+                            )}
 
                             {(type === 'stock' || type === 'mutual-fund') && (
                                 <div>
@@ -925,7 +939,7 @@ export function Accounts() {
 
                             <h3 className="text-lg font-bold text-center mb-2">Delete Account?</h3>
                             <p className="text-sm text-gray-600 text-center mb-6">
-                                Are you sure you want to delete "{accountToDelete.name}"? This action cannot be undone.
+                                Delete "{accountToDelete.name}"? Any mandates and investment logs linked to it are deleted too. This can't be undone.
                             </p>
 
                             <div className="flex space-x-3">

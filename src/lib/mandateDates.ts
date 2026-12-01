@@ -1,0 +1,32 @@
+import type { Mandate } from '../types';
+
+export const getLocalYYYYMMDD = (date: Date) => {
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const day = String(date.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+};
+
+// Clamp a mandate's day to the last day of the given month (e.g. 31 -> 30 in April, 28/29 in Feb)
+export const clampDayToMonth = (year: number, month: number, day: number) =>
+    Math.min(day, new Date(year, month + 1, 0).getDate());
+
+export const getNextMandateExecutionDateStr = (mandate: Mandate): string => {
+    const now = new Date();
+    const currentDay = now.getDate();
+    const currentMonth = now.getMonth();
+    const currentYear = now.getFullYear();
+
+    let execDate = new Date(currentYear, currentMonth, clampDayToMonth(currentYear, currentMonth, mandate.dayOfMonth));
+
+    const execMonthYear = `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}`;
+    const lastRunMonthYear = mandate.lastRunDate?.substring(0, 7);
+    const lastSkippedMonthYear = mandate.lastSkippedDate?.substring(0, 7);
+
+    if (currentDay > execDate.getDate() || lastRunMonthYear === execMonthYear || lastSkippedMonthYear === execMonthYear) {
+        const nextMonth = new Date(currentYear, currentMonth + 1, 1);
+        execDate = new Date(nextMonth.getFullYear(), nextMonth.getMonth(), clampDayToMonth(nextMonth.getFullYear(), nextMonth.getMonth(), mandate.dayOfMonth));
+    }
+
+    return getLocalYYYYMMDD(execDate);
+};

@@ -210,7 +210,7 @@ function InvestmentLogsSection({ accountId }: { accountId: string }) {
 export function AccountDetails() {
     const navigate = useNavigate();
     const { id } = useParams();
-    const { accounts, transactions, investmentLogs, updateAccount, deleteAccount } = useFinanceStore(useShallow((s) => ({ accounts: s.accounts, transactions: s.transactions, investmentLogs: s.investmentLogs, updateAccount: s.updateAccount, deleteAccount: s.deleteAccount })));
+    const { accounts, transactions, investmentLogs, updateAccount, deleteAccount, getCreditCardStats } = useFinanceStore(useShallow((s) => ({ accounts: s.accounts, transactions: s.transactions, investmentLogs: s.investmentLogs, updateAccount: s.updateAccount, deleteAccount: s.deleteAccount, getCreditCardStats: s.getCreditCardStats })));
 
     const account = accounts.find(a => a.id === id);
 
@@ -457,22 +457,13 @@ export function AccountDetails() {
                 </div>
                 <div className="flex flex-col items-center py-4 bg-gradient-to-br from-blue-600 to-blue-800 rounded-2xl text-white shadow-lg">
                     <p className="text-blue-100 text-sm font-medium mb-1 uppercase tracking-wider">
-                        {account.type === 'credit' ? 'Amount Spent' : 'Current Balance'}
+                        {account.type === 'credit' ? 'Amount Owed' : 'Current Balance'}
                     </p>
                     <h2 className="text-4xl font-bold tracking-tight">
                         {formatCurrency(
                             account.type === 'credit'
-                                ? transactions
-                                    .filter(t => t.accountId === account.id || t.toAccountId === account.id)
-                                    .reduce((sum, t) => {
-                                        if (t.accountId === account.id) {
-                                            return sum + (t.type === 'income' ? -t.amount : t.amount);
-                                        }
-                                        if (t.toAccountId === account.id) {
-                                            return sum + (t.type === 'transfer' ? -t.amount : 0);
-                                        }
-                                        return sum;
-                                    }, 0)
+                                // Same figure as the Accounts list (respects bill-payment and excluded flags)
+                                ? (() => { const s = getCreditCardStats(account.id); return s.billed + s.unbilled; })()
                                 : account.balance
                         )}
                     </h2>
@@ -835,7 +826,7 @@ export function AccountDetails() {
                         </div>
                         <h3 className="text-xl font-bold text-gray-900 mb-2 text-center">Delete Account?</h3>
                         <p className="text-sm text-gray-500 mb-6 text-center leading-relaxed">
-                            Are you sure you want to delete <span className="font-bold text-gray-700">"{account.name}"</span>? This will also remove all associated transactions and cannot be undone.
+                            Are you sure you want to delete <span className="font-bold text-gray-700">"{account.name}"</span>? Any mandates and investment logs linked to it are deleted too. This can't be undone.
                         </p>
 
                         <div className="flex gap-3">
