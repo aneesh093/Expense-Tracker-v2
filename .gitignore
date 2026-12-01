@@ -25,3 +25,4 @@ dist-ssr
 
 # Vite PWA dev service worker output
 dev-dist
+.vite

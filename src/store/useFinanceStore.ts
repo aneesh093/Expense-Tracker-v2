@@ -1,15 +1,15 @@
 import { create } from 'zustand';
 import { type Account, type AccountType, type AccountOrderMode, type Transaction, type Category, type Event, type Mandate, type AuditTrail, type InvestmentLog, type EventLog, type EventPlan, type FinanceSettings } from '../types';
 import { db, dbHelpers, migrateFromLocalStorage } from '../lib/db';
+import { computeCreditCardStats, type CreditCardStats } from '../lib/creditCard';
+import { getLocalYYYYMMDD, clampDayToMonth, getNextMandateExecutionDateStr } from '../lib/mandateDates';
+import { applyTransaction, validateTransaction, changedAccounts, ok, fail, type TxResult } from '../lib/ledger';
+
+// Credit card stats cache, keyed by the transactions array (a new array on every change)
+const ccStatsCache = new WeakMap<Transaction[], { accounts: Account[]; results: Map<string, CreditCardStats> }>();
 
 export const DEFAULT_ACCOUNT_TYPE_ORDER: AccountType[] = ['savings', 'credit', 'cash', 'fixed-deposit', 'online-wallet', 'loan', 'stock', 'mutual-fund', 'land', 'insurance', 'other'];
 
-const getLocalYYYYMMDD = (date: Date) => {
-    const year = date.getFullYear();
-    const month = String(date.getMonth() + 1).padStart(2, '0');
-    const day = String(date.getDate()).padStart(2, '0');
-    return `${year}-${month}-${day}`;
-};
 
 // Audit entries copy whole transactions; drop the (potentially large) base64 bill image
 // so every edit doesn't duplicate megabytes of image data into the audit table.
@@ -18,112 +18,6 @@ const stripBillImage = (t: Transaction): Transaction => {
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     const { billImage, ...rest } = t;
     return rest;
-};
-
-// Clamp a mandate's day to the last day of the given month (e.g. 31 -> 30 in April, 28/29 in Feb)
-const clampDayToMonth = (year: number, month: number, day: number) =>
-    Math.min(day, new Date(year, month + 1, 0).getDate());
-
-const getNextMandateExecutionDateStr = (mandate: Mandate): string => {
-    const now = new Date();
-    const currentDay = now.getDate();
-    const currentMonth = now.getMonth();
-    const currentYear = now.getFullYear();
-
-    let execDate = new Date(currentYear, currentMonth, clampDayToMonth(currentYear, currentMonth, mandate.dayOfMonth));
-
-    const execMonthYear = `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}`;
-    const lastRunMonthYear = mandate.lastRunDate?.substring(0, 7);
-    const lastSkippedMonthYear = mandate.lastSkippedDate?.substring(0, 7);
-
-    if (currentDay > execDate.getDate() || lastRunMonthYear === execMonthYear || lastSkippedMonthYear === execMonthYear) {
-        const nextMonth = new Date(currentYear, currentMonth + 1, 1);
-        execDate = new Date(nextMonth.getFullYear(), nextMonth.getMonth(), clampDayToMonth(nextMonth.getFullYear(), nextMonth.getMonth(), mandate.dayOfMonth));
-    }
-
-    return getLocalYYYYMMDD(execDate);
-};
-
-type CreditCardStats = { unbilled: number; billed: number; totalDue: number };
-const ccStatsCache = new WeakMap<Transaction[], { accounts: Account[]; results: Map<string, CreditCardStats> }>();
-
-const computeCreditCardStats = (accounts: Account[], transactions: Transaction[], accountId: string, asOfDate?: Date): CreditCardStats => {
-    const account = accounts.find(a => a.id === accountId);
-    if (!account || account.type !== 'credit' || !account.creditCardDetails) {
-        return { unbilled: 0, billed: 0, totalDue: account?.balance || 0 };
-    }
-
-    const effectiveDate = asOfDate || new Date();
-    const { statementDate } = account.creditCardDetails;
-    const year = effectiveDate.getFullYear();
-    const month = effectiveDate.getMonth();
-
-    // 1. Cycle boundaries
-    let previousBillingDate: Date;
-    let nextBillingDate: Date;
-    if (effectiveDate.getDate() <= statementDate) {
-        // Before or on this month's statement date
-        previousBillingDate = new Date(year, month - 1, statementDate, 23, 59, 59);
-        nextBillingDate = new Date(year, month, statementDate, 23, 59, 59);
-    } else {
-        // After this month's statement date
-        previousBillingDate = new Date(year, month, statementDate, 23, 59, 59);
-        nextBillingDate = new Date(year, month + 1, statementDate, 23, 59, 59);
-    }
-
-    // Net impact on this card (positive = increases debt, negative = reduces debt)
-    const getImpact = (t: Transaction) => {
-        if (t.excludeFromBalance) return 0;
-        if (t.accountId === accountId) {
-            // Outgoing: Expense/Transfer increases debt, Income (Refund) reduces it
-            return (t.type === 'expense' || t.type === 'transfer') ? t.amount : (t.type === 'income' ? -t.amount : 0);
-        }
-        if (t.toAccountId === accountId) {
-            // Incoming transfer reduces debt unless explicitly flagged as not a bill payment
-            if (t.type === 'transfer') return t.isBillPayment === false ? 0 : -t.amount;
-            return -t.amount;
-        }
-        return 0;
-    };
-
-    const prevTime = previousBillingDate.getTime();
-    const nextTime = nextBillingDate.getTime();
-    const effTime = effectiveDate.getTime();
-
-    let totalBillPayments = 0;
-    let unbilledAmount = 0;
-    let historicalBilledSpent = 0;
-    let futureImpact = 0;
-
-    // One pass over this card's transactions only (all others have zero impact),
-    // parsing each date once instead of once per filter.
-    for (const t of transactions) {
-        if (t.accountId !== accountId && t.toAccountId !== accountId) continue;
-        const time = new Date(t.date).getTime();
-        const impact = getImpact(t);
-        const isBillPayment = t.toAccountId === accountId && t.type === 'transfer' && t.isBillPayment !== false;
-        const isAdjustment = t.accountId === accountId && !!t.isAdjustment;
-
-        // 2. Bill payments on or before the effective date
-        if (isBillPayment && time <= effTime) totalBillPayments += t.amount;
-
-        // 3. Unbilled: current cycle, capped at effective date; bill payments and adjustments excluded
-        if (!isAdjustment && !isBillPayment && time > prevTime && time <= nextTime && time <= effTime) {
-            unbilledAmount += impact;
-        }
-
-        // 4. Historical billed spend (no bill payments); adjustments always count as billed
-        if (!isBillPayment && (isAdjustment || time <= prevTime)) historicalBilledSpent += impact;
-
-        // Transactions after the effective date, to derive total due at that date
-        if (time > effTime) futureImpact += impact;
-    }
-
-    return {
-        unbilled: unbilledAmount,
-        billed: Math.max(0, historicalBilledSpent - totalBillPayments),
-        totalDue: account.balance - futureImpact
-    };
 };
 
 interface FinanceState {
@@ -151,6 +45,10 @@ interface FinanceState {
     showInvestmentAccounts: boolean;
     showAuditTrail: boolean;
     isLocked: boolean;
+    // A message for the user (e.g. a save that failed, a mandate that couldn't run)
+    notice: { kind: 'error' | 'info'; message: string } | null;
+    showNotice: (kind: 'error' | 'info', message: string) => void;
+    dismissNotice: () => void;
     passcode: string | null;
     useBiometrics: boolean;
 
@@ -185,9 +83,10 @@ interface FinanceState {
     updateAccount: (id: string, updates: Partial<Account>) => void;
     deleteAccount: (id: string) => void;
 
-    addTransaction: (transaction: Transaction) => void;
-    editTransaction: (id: string, updatedTransaction: Transaction) => void;
-    deleteTransaction: (id: string) => void;
+    // Return { ok: false, error } when the change isn't allowed (e.g. not enough balance)
+    addTransaction: (transaction: Transaction) => TxResult;
+    editTransaction: (id: string, updatedTransaction: Transaction) => TxResult;
+    deleteTransaction: (id: string) => TxResult;
 
     getAccountBalance: (accountId: string) => number;
 
@@ -208,7 +107,7 @@ interface FinanceState {
     addMandate: (mandate: Mandate) => void;
     updateMandate: (id: string, updates: Partial<Mandate>) => void;
     deleteMandate: (id: string) => void;
-    runMandate: (id: string, runDate?: string, transactionDate?: string) => Promise<void>;
+    runMandate: (id: string, runDate?: string, transactionDate?: string) => Promise<TxResult>;
     skipMandate: (id: string) => Promise<void>;
     checkAndRunMandates: () => Promise<void>;
     reorderList: (type: 'accounts' | 'categories' | 'events' | 'mandates', newOrderIds: string[]) => void;
@@ -242,6 +141,68 @@ interface FinanceState {
     expenseIncludedAccountTypes: string[];
     setIncomeIncludedAccountTypes: (types: string[]) => void;
     setExpenseIncludedAccountTypes: (types: string[]) => void;
+}
+
+const makeAudit = (
+    action: AuditTrail['action'],
+    entityId: string,
+    previous?: Transaction,
+    current?: Transaction
+): AuditTrail => ({
+    id: crypto.randomUUID(),
+    timestamp: new Date().toISOString(),
+    action,
+    entityType: 'transaction',
+    entityId,
+    details: {
+        ...(previous ? { previous: stripBillImage(previous) } : {}),
+        ...(current ? { current: stripBillImage(current) } : {}),
+    },
+});
+
+type StoreSet = (partial: Partial<FinanceState>) => void;
+type StoreGet = () => FinanceState;
+
+/**
+ * Apply a ledger change to the store immediately, then save every part of it (transactions,
+ * account balances, audit entry) in ONE IndexedDB transaction. If saving fails, the store is
+ * rolled back and the user is told, instead of the screen and the saved data silently diverging.
+ */
+function commitLedgerChange(
+    set: StoreSet,
+    get: StoreGet,
+    change: {
+        accounts: Account[];
+        transactions: Transaction[];
+        audit: AuditTrail;
+        changedAccounts: Account[];
+        putTransactions?: Transaction[];
+        deleteTransactionIds?: string[];
+    }
+) {
+    const before = get();
+    const snapshot = { accounts: before.accounts, transactions: before.transactions, auditTrails: before.auditTrails };
+
+    set({
+        accounts: change.accounts,
+        transactions: change.transactions,
+        auditTrails: [change.audit, ...before.auditTrails],
+    });
+
+    db.transaction('rw', [db.transactions, db.accounts, db.auditTrails], async () => {
+        if (change.putTransactions?.length) await db.transactions.bulkPut(change.putTransactions);
+        if (change.deleteTransactionIds?.length) await db.transactions.bulkDelete(change.deleteTransactionIds);
+        if (change.changedAccounts.length) await db.accounts.bulkPut(change.changedAccounts);
+        await db.auditTrails.add(change.audit);
+    }).catch((error) => {
+        console.error('Saving failed, changes rolled back:', error);
+        // Only roll back if nothing else changed the ledger in the meantime
+        const now = get();
+        if (now.transactions === change.transactions && now.accounts === change.accounts) {
+            set(snapshot);
+        }
+        get().showNotice('error', "Couldn't save your last change, so it was undone. Please try again.");
+    });
 }
 
 let initializePromise: Promise<void> | null = null;
@@ -284,6 +245,9 @@ export const useFinanceStore = create<FinanceState>()((set, get) => ({
     showInvestmentAccounts: localStorage.getItem('finance-show-investment-accounts') !== 'false', // Default true
     showAuditTrail: localStorage.getItem('finance-show-audit-trail') !== 'false', // Default true
     isLocked: false, // Will be set in initialize
+    notice: null,
+    showNotice: (kind, message) => set({ notice: { kind, message } }),
+    dismissNotice: () => set({ notice: null }),
     passcode: localStorage.getItem('finance-passcode'),
     useBiometrics: localStorage.getItem('finance-use-biometrics') === 'true',
     incomeIncludedAccountTypes: JSON.parse(localStorage.getItem('finance-income-included-types') || '["savings","cash","credit","fixed-deposit","stock","mutual-fund","online-wallet","land","insurance","loan","other"]'),
@@ -477,327 +441,119 @@ export const useFinanceStore = create<FinanceState>()((set, get) => ({
     },
 
     updateAccount: (id, updates) => {
+        const previous = get().accounts.find((acc) => acc.id === id);
         set((state) => ({
             accounts: state.accounts.map((acc) => (acc.id === id ? { ...acc, ...updates } : acc)),
         }));
-        dbHelpers.updateAccount(id, updates).catch(console.error);
+        dbHelpers.updateAccount(id, updates).catch((error) => {
+            console.error(error);
+            get().showNotice('error', "Couldn't save the account change. Please reload and try again.");
+        });
+
+        // A balance typed in directly isn't explained by any transaction, so record it in the audit trail
+        if (previous && updates.balance !== undefined && updates.balance !== previous.balance) {
+            const auditTrail: AuditTrail = {
+                id: crypto.randomUUID(),
+                timestamp: new Date().toISOString(),
+                action: 'update',
+                entityType: 'account',
+                entityId: id,
+                details: {
+                    previous: { name: previous.name, balance: previous.balance },
+                    current: { name: previous.name, balance: updates.balance },
+                },
+                note: 'Balance edited manually',
+            };
+            set((state) => ({ auditTrails: [auditTrail, ...state.auditTrails] }));
+            dbHelpers.addAuditTrail(auditTrail).catch(console.error);
+        }
     },
 
     deleteAccount: (id) => {
-        const orphanMandates = get().mandates.filter((m) => m.sourceAccountId === id || m.destinationAccountId === id);
-        set((state) => ({
+        const state = get();
+        const otherAccountIds = new Set(state.accounts.filter((a) => a.id !== id).map((a) => a.id));
+        // Transfers between this account and another one stay, so the OTHER account's history
+        // still explains its balance. Only this account's own entries are removed.
+        const isSharedTransfer = (t: Transaction) =>
+            t.type === 'transfer' &&
+            ((t.accountId === id && !!t.toAccountId && otherAccountIds.has(t.toAccountId)) ||
+                (t.toAccountId === id && otherAccountIds.has(t.accountId)));
+        const removed = state.transactions.filter(
+            (t) => (t.accountId === id || t.toAccountId === id) && !isSharedTransfer(t)
+        );
+        const removedIds = new Set(removed.map((t) => t.id));
+        const orphanMandates = state.mandates.filter((m) => m.sourceAccountId === id || m.destinationAccountId === id);
+
+        set({
             accounts: state.accounts.filter((acc) => acc.id !== id),
-            transactions: state.transactions.filter((t) => t.accountId !== id && t.toAccountId !== id),
+            transactions: state.transactions.filter((t) => !removedIds.has(t.id)),
             // Mandates pointing at a deleted account would otherwise create transfers to nowhere
             mandates: state.mandates.filter((m) => m.sourceAccountId !== id && m.destinationAccountId !== id),
             investmentLogs: state.investmentLogs.filter((l) => l.accountId !== id),
-        }));
-        orphanMandates.forEach((m) => dbHelpers.deleteMandate(m.id).catch(console.error));
-        db.investmentLogs.where('accountId').equals(id).delete().catch(console.error);
-        dbHelpers.deleteAccount(id).catch(console.error);
-        // Also delete related transactions
-        db.transactions.where('accountId').equals(id).delete().catch(console.error);
-        db.transactions.where('toAccountId').equals(id).delete().catch(console.error);
+        });
+
+        db.transaction('rw', [db.accounts, db.transactions, db.mandates, db.investmentLogs], async () => {
+            await db.accounts.delete(id);
+            await db.transactions.bulkDelete([...removedIds]);
+            await db.mandates.bulkDelete(orphanMandates.map((m) => m.id));
+            await db.investmentLogs.where('accountId').equals(id).delete();
+        }).catch((error) => {
+            console.error(error);
+            get().showNotice('error', "Couldn't fully delete the account. Please reload the app to see what was saved.");
+        });
     },
 
     addTransaction: (transaction) => {
-        // Prevent adding an expense that exceeds available balance on balance-tracking accounts
-        if (transaction.type === 'expense' && !transaction.excludeFromBalance) {
-            const sourceAccount = get().accounts.find((acc) => acc.id === transaction.accountId);
-            if (sourceAccount && sourceAccount.type !== 'credit' && sourceAccount.type !== 'loan') {
-                let available = sourceAccount.balance;
-                if (transaction.sectionId && sourceAccount.sections) {
-                    const sec = sourceAccount.sections.find((s) => s.id === transaction.sectionId);
-                    if (sec) {
-                        available = Math.min(available, sec.amount);
-                    }
-                }
-                if (transaction.amount > available) {
-                    console.error(`Cannot add expense: amount (${transaction.amount}) exceeds available balance (${available})`);
-                    return;
-                }
-            }
-        }
+        const state = get();
+        const check = validateTransaction(state.accounts, transaction);
+        if (!check.ok) return check;
 
-        set((state) => {
-            const newTransactions = [...state.transactions, transaction];
-
-            // If transaction is excluded from balance, don't update accounts
-            if (transaction.excludeFromBalance) {
-                return { transactions: newTransactions };
-            }
-
-            const updatedAccounts = state.accounts.map((acc) => {
-                if (acc.id === transaction.accountId) {
-                    // Logic for the SOURCE account
-                    const isLoan = acc.type === 'loan';
-
-                    const newBalance =
-                        transaction.type === 'income'
-                            ? acc.balance + transaction.amount // Income always increases balance (reduces debt for loan? No, income to loan is weird. Let's assume income adds to balance)
-                            : transaction.type === 'expense'
-                                ? acc.balance + (isLoan ? transaction.amount : -transaction.amount) // Expense: Loan increases (more debt), Savings decreases
-                                : acc.balance + (isLoan ? transaction.amount : -transaction.amount); // Transfer Out: Same as expense
-                                
-                    let newSections = acc.sections;
-                    if (transaction.sectionId && newSections) {
-                        newSections = newSections.map(s => {
-                            if (s.id === transaction.sectionId) {
-                                const newAmount =
-                                    transaction.type === 'income'
-                                        ? s.amount + transaction.amount
-                                        : transaction.type === 'expense'
-                                            ? s.amount + (isLoan ? transaction.amount : -transaction.amount)
-                                            : s.amount + (isLoan ? transaction.amount : -transaction.amount);
-                                return { ...s, amount: newAmount };
-                            }
-                            return s;
-                        });
-                    }
-                    
-                    return { ...acc, balance: newBalance, sections: newSections };
-                }
-                if (transaction.type === 'transfer' && acc.id === transaction.toAccountId) {
-                    // Logic for the DESTINATION account
-                    const isLoan = acc.type === 'loan';
-                    // Transfer IN: Savings increases, Loan decreases (Repayment)
-                    return { ...acc, balance: acc.balance + (isLoan ? -transaction.amount : transaction.amount) };
-                }
-                return acc;
-            });
-
-            // Update account balances in IndexedDB
-            updatedAccounts.forEach(acc => {
-                if (acc.id === transaction.accountId || acc.id === transaction.toAccountId) {
-                    dbHelpers.updateAccount(acc.id, { balance: acc.balance, sections: acc.sections }).catch(console.error);
-                }
-            });
-
-            return { transactions: newTransactions, accounts: updatedAccounts };
+        const accounts = applyTransaction(state.accounts, transaction, 1);
+        commitLedgerChange(set, get, {
+            accounts,
+            transactions: [...state.transactions, transaction],
+            audit: makeAudit('create', transaction.id, undefined, transaction),
+            changedAccounts: changedAccounts(state.accounts, accounts),
+            putTransactions: [transaction],
         });
-
-        // Audit Trail
-        const auditTrail: AuditTrail = {
-            id: crypto.randomUUID(),
-            timestamp: new Date().toISOString(),
-            action: 'create',
-            entityType: 'transaction',
-            entityId: transaction.id,
-            details: {
-                current: stripBillImage(transaction)
-            }
-        };
-        set((state) => ({ auditTrails: [auditTrail, ...state.auditTrails] }));
-        dbHelpers.addAuditTrail(auditTrail).catch(console.error);
-
-        dbHelpers.addTransaction(transaction).catch(console.error);
+        return ok();
     },
 
     editTransaction: (id, updatedTransaction) => {
         const state = get();
         const oldTransaction = state.transactions.find((t) => t.id === id);
-        if (!oldTransaction) return;
+        if (!oldTransaction) return fail('This transaction no longer exists.');
 
-        // Revert old transaction effects if it was impacting balance
-        let updatedAccounts = state.accounts;
-        if (!oldTransaction.excludeFromBalance) {
-            updatedAccounts = state.accounts.map((acc) => {
-                if (acc.id === oldTransaction.accountId) {
-                    const isLoan = acc.type === 'loan';
-                    // Revert Source
-                    const revertedBalance =
-                        oldTransaction.type === 'income'
-                            ? acc.balance - oldTransaction.amount
-                            : oldTransaction.type === 'expense'
-                                ? acc.balance - (isLoan ? oldTransaction.amount : -oldTransaction.amount)
-                                : acc.balance - (isLoan ? oldTransaction.amount : -oldTransaction.amount);
-                                
-                    let revertedSections = acc.sections;
-                    if (oldTransaction.sectionId && revertedSections) {
-                        revertedSections = revertedSections.map(s => {
-                            if (s.id === oldTransaction.sectionId) {
-                                const revertedAmount =
-                                    oldTransaction.type === 'income'
-                                        ? s.amount - oldTransaction.amount
-                                        : oldTransaction.type === 'expense'
-                                            ? s.amount - (isLoan ? oldTransaction.amount : -oldTransaction.amount)
-                                            : s.amount - (isLoan ? oldTransaction.amount : -oldTransaction.amount);
-                                return { ...s, amount: revertedAmount };
-                            }
-                            return s;
-                        });
-                    }
+        // Validate against balances as they'd be without the old version
+        const reverted = applyTransaction(state.accounts, oldTransaction, -1);
+        const check = validateTransaction(reverted, updatedTransaction, oldTransaction);
+        if (!check.ok) return check;
 
-                    return { ...acc, balance: revertedBalance, sections: revertedSections };
-                }
-                if (oldTransaction.type === 'transfer' && acc.id === oldTransaction.toAccountId) {
-                    const isLoan = acc.type === 'loan';
-                    // Revert Destination
-                    return { ...acc, balance: acc.balance - (isLoan ? -oldTransaction.amount : oldTransaction.amount) };
-                }
-                return acc;
-            });
-        }
-
-        // Apply new transaction effects if it's impacting balance
-        if (!updatedTransaction.excludeFromBalance) {
-            if (updatedTransaction.type === 'expense') {
-                const sourceAcc = updatedAccounts.find((acc) => acc.id === updatedTransaction.accountId);
-                if (sourceAcc && sourceAcc.type !== 'credit' && sourceAcc.type !== 'loan') {
-                    let available = sourceAcc.balance;
-                    if (updatedTransaction.sectionId && sourceAcc.sections) {
-                        const sec = sourceAcc.sections.find((s) => s.id === updatedTransaction.sectionId);
-                        if (sec) {
-                            available = Math.min(available, sec.amount);
-                        }
-                    }
-                    if (updatedTransaction.amount > available) {
-                        console.error(`Cannot edit expense: amount (${updatedTransaction.amount}) exceeds available balance (${available})`);
-                        return;
-                    }
-                }
-            }
-
-            updatedAccounts = updatedAccounts.map((acc) => {
-                if (acc.id === updatedTransaction.accountId) {
-                    const isLoan = acc.type === 'loan';
-                    // Apply Source
-                    const newBalance =
-                        updatedTransaction.type === 'income'
-                            ? acc.balance + updatedTransaction.amount
-                            : updatedTransaction.type === 'expense'
-                                ? acc.balance + (isLoan ? updatedTransaction.amount : -updatedTransaction.amount)
-                                : acc.balance + (isLoan ? updatedTransaction.amount : -updatedTransaction.amount);
-                                
-                    let newSections = acc.sections;
-                    if (updatedTransaction.sectionId && newSections) {
-                        newSections = newSections.map(s => {
-                            if (s.id === updatedTransaction.sectionId) {
-                                const newAmount =
-                                    updatedTransaction.type === 'income'
-                                        ? s.amount + updatedTransaction.amount
-                                        : updatedTransaction.type === 'expense'
-                                            ? s.amount + (isLoan ? updatedTransaction.amount : -updatedTransaction.amount)
-                                            : s.amount + (isLoan ? updatedTransaction.amount : -updatedTransaction.amount);
-                                return { ...s, amount: newAmount };
-                            }
-                            return s;
-                        });
-                    }
-
-                    return { ...acc, balance: newBalance, sections: newSections };
-                }
-                if (updatedTransaction.type === 'transfer' && acc.id === updatedTransaction.toAccountId) {
-                    const isLoan = acc.type === 'loan';
-                    // Apply Destination
-                    return { ...acc, balance: acc.balance + (isLoan ? -updatedTransaction.amount : updatedTransaction.amount) };
-                }
-                return acc;
-            });
-        }
-
-        set({
+        const accounts = applyTransaction(reverted, updatedTransaction, 1);
+        commitLedgerChange(set, get, {
+            accounts,
             transactions: state.transactions.map((t) => (t.id === id ? updatedTransaction : t)),
-            accounts: updatedAccounts,
+            audit: makeAudit('update', id, oldTransaction, updatedTransaction),
+            changedAccounts: changedAccounts(state.accounts, accounts),
+            putTransactions: [updatedTransaction],
         });
-
-        // Audit Trail
-        const auditTrail: AuditTrail = {
-            id: crypto.randomUUID(),
-            timestamp: new Date().toISOString(),
-            action: 'update',
-            entityType: 'transaction',
-            entityId: id,
-            details: {
-                previous: stripBillImage(oldTransaction),
-                current: stripBillImage(updatedTransaction)
-            }
-        };
-        set((state) => ({ auditTrails: [auditTrail, ...state.auditTrails] }));
-        dbHelpers.addAuditTrail(auditTrail).catch(console.error);
-
-        // Update in IndexedDB
-        dbHelpers.updateTransaction(id, updatedTransaction).catch(console.error);
-        updatedAccounts.forEach(acc => {
-            if (acc.id === updatedTransaction.accountId || acc.id === updatedTransaction.toAccountId ||
-                acc.id === oldTransaction.accountId || acc.id === oldTransaction.toAccountId) {
-                dbHelpers.updateAccount(acc.id, { balance: acc.balance, sections: acc.sections }).catch(console.error);
-            }
-        });
+        return ok();
     },
 
     deleteTransaction: (id) => {
         const state = get();
         const transaction = state.transactions.find((t) => t.id === id);
-        if (!transaction) return;
+        if (!transaction) return fail('This transaction no longer exists.');
 
-        const updatedAccounts = state.accounts.map((acc) => {
-            // Only revert if transaction was impacting balance
-            if (transaction.excludeFromBalance) return acc;
-
-            if (acc.id === transaction.accountId) {
-                const isLoan = acc.type === 'loan';
-                // Revert Source (Same as Revert in edit)
-                const newBalance =
-                    transaction.type === 'income'
-                        ? acc.balance - transaction.amount
-                        : transaction.type === 'expense'
-                            ? acc.balance - (isLoan ? transaction.amount : -transaction.amount) // Undo expense: Loan decreases, Savings increases
-                            : acc.balance - (isLoan ? transaction.amount : -transaction.amount);
-                            
-                let newSections = acc.sections;
-                if (transaction.sectionId && newSections) {
-                    newSections = newSections.map(s => {
-                        if (s.id === transaction.sectionId) {
-                            const newAmount =
-                                transaction.type === 'income'
-                                    ? s.amount - transaction.amount
-                                    : transaction.type === 'expense'
-                                        ? s.amount - (isLoan ? transaction.amount : -transaction.amount)
-                                        : s.amount - (isLoan ? transaction.amount : -transaction.amount);
-                            return { ...s, amount: newAmount };
-                        }
-                        return s;
-                    });
-                }
-                
-                return { ...acc, balance: newBalance, sections: newSections };
-            }
-            if (transaction.type === 'transfer' && acc.id === transaction.toAccountId) {
-                const isLoan = acc.type === 'loan';
-                // Revert Destination (Same as Revert in edit)
-                // Undo transfer in: Savings decreases, Loan increases (Debt returns)
-                return { ...acc, balance: acc.balance - (isLoan ? -transaction.amount : transaction.amount) };
-            }
-            return acc;
-        });
-
-        set({
+        const accounts = applyTransaction(state.accounts, transaction, -1);
+        commitLedgerChange(set, get, {
+            accounts,
             transactions: state.transactions.filter((t) => t.id !== id),
-            accounts: updatedAccounts,
+            audit: makeAudit('delete', id, transaction),
+            changedAccounts: changedAccounts(state.accounts, accounts),
+            deleteTransactionIds: [id],
         });
-
-        // Audit Trail
-        const auditTrail: AuditTrail = {
-            id: crypto.randomUUID(),
-            timestamp: new Date().toISOString(),
-            action: 'delete',
-            entityType: 'transaction',
-            entityId: id,
-            details: {
-                previous: stripBillImage(transaction)
-            }
-        };
-        set((state) => ({ auditTrails: [auditTrail, ...state.auditTrails] }));
-        dbHelpers.addAuditTrail(auditTrail).catch(console.error);
-
-        // Update in IndexedDB
-        dbHelpers.deleteTransaction(id).catch(console.error);
-        updatedAccounts.forEach(acc => {
-            if (acc.id === transaction.accountId || acc.id === transaction.toAccountId) {
-                dbHelpers.updateAccount(acc.id, { balance: acc.balance, sections: acc.sections }).catch(console.error);
-            }
-        });
+        return ok();
     },
 
     getAccountBalance: (accountId) => {
@@ -815,12 +571,29 @@ export const useFinanceStore = create<FinanceState>()((set, get) => ({
     },
 
     updateCategory: (id, updates) => {
-        set((state) => ({
-            categories: state.categories.map((cat) =>
-                cat.id === id ? { ...cat, ...updates } : cat
-            )
-        }));
-        dbHelpers.updateCategory(id, updates).catch(console.error);
+        const state = get();
+        const previous = state.categories.find((c) => c.id === id);
+        const renamed = previous && updates.name !== undefined && updates.name !== previous.name;
+        // Transactions store the category NAME, so a rename must carry over or history is orphaned
+        const retagged = renamed
+            ? state.transactions
+                .filter((t) => t.category === previous.name && t.type === previous.type)
+                .map((t) => ({ ...t, category: updates.name! }))
+            : [];
+        const retaggedById = new Map(retagged.map((t) => [t.id, t]));
+
+        set({
+            categories: state.categories.map((cat) => (cat.id === id ? { ...cat, ...updates } : cat)),
+            ...(retagged.length ? { transactions: state.transactions.map((t) => retaggedById.get(t.id) ?? t) } : {}),
+        });
+
+        db.transaction('rw', [db.categories, db.transactions], async () => {
+            await db.categories.update(id, updates);
+            if (retagged.length) await db.transactions.bulkPut(retagged);
+        }).catch((error) => {
+            console.error(error);
+            get().showNotice('error', "Couldn't save the category change. Please reload and try again.");
+        });
     },
 
     deleteCategory: (id) => {
@@ -1055,18 +828,22 @@ export const useFinanceStore = create<FinanceState>()((set, get) => ({
 
         if (mandatesToRun.length === 0) return;
 
-        console.log(`Running ${mandatesToRun.length} mandates...`);
-
+        const failures: string[] = [];
         for (const mandate of mandatesToRun) {
             const scheduled = new Date(today.getFullYear(), today.getMonth(), dueDay(mandate), 12);
-            await get().runMandate(mandate.id, getLocalYYYYMMDD(scheduled), scheduled.toISOString());
+            const result = await get().runMandate(mandate.id, getLocalYYYYMMDD(scheduled), scheduled.toISOString());
+            if (!result.ok) failures.push(`"${mandate.description}": ${result.error}`);
+        }
+        // A mandate that couldn't run stays pending and will be retried next time the app opens
+        if (failures.length) {
+            get().showNotice('error', `Mandate couldn't run. ${failures.join(' ')}`);
         }
     },
 
     runMandate: async (id, runDate, transactionDate) => {
         const state = get();
         const mandate = state.mandates.find(m => m.id === id);
-        if (!mandate) return;
+        if (!mandate) return fail('This mandate no longer exists.');
 
         const targetDateString = runDate ?? getNextMandateExecutionDateStr(mandate);
 
@@ -1082,8 +859,9 @@ export const useFinanceStore = create<FinanceState>()((set, get) => ({
             note: `Mandate: ${mandate.description}`,
         };
 
-        // Add transaction (this handles balances)
-        get().addTransaction(transaction);
+        // Add transaction (this handles balances). If it's not allowed, the mandate is NOT marked as run.
+        const result = get().addTransaction(transaction);
+        if (!result.ok) return result;
 
         // Update mandate lastRunDate
         get().updateMandate(mandate.id, { lastRunDate: targetDateString });
@@ -1101,6 +879,7 @@ export const useFinanceStore = create<FinanceState>()((set, get) => ({
                 });
             }
         }
+        return ok();
     },
 
     skipMandate: async (id) => {

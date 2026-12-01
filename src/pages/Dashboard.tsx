@@ -562,7 +562,7 @@ export function Dashboard() {
                                         <div>
                                             <p className="font-semibold text-gray-900 text-sm flex items-center gap-1.5">
                                                 {isTransfer
-                                                    ? `Transfer: ${fromAccount?.name || 'Unknown'} -> ${toAccount?.name || 'Unknown'}`
+                                                    ? `Transfer: ${fromAccount?.name || 'Deleted account'} -> ${toAccount?.name || 'Deleted account'}`
                                                     : (t.note || t.category)
                                                 }
                                                 {!isTransfer && t.billImage && (
@@ -575,7 +575,7 @@ export function Dashboard() {
                                                 <span>{format(new Date(t.date), 'MMM dd, h:mm a')}</span>
                                                 <span>•</span>
                                                 <span>
-                                                    {isTransfer ? 'Transfer' : accounts.find(a => a.id === t.accountId)?.name || 'Unknown Account'}
+                                                    {isTransfer ? 'Transfer' : accounts.find(a => a.id === t.accountId)?.name || 'Deleted account'}
                                                 </span>
                                                 {t.eventId && (
                                                     <>

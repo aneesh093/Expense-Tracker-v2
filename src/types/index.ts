@@ -72,7 +72,8 @@ export interface Transaction {
     excludeFromBalance?: boolean;
     isBillPayment?: boolean; // Flag for credit card bill payments
     isAdjustment?: boolean; // Flag for credit card adjustment transactions (added to billed amount)
-    sectionId?: string; // Optional subsection
+    sectionId?: string; // Optional subsection of the source account
+    toSectionId?: string; // Optional subsection of the destination account (transfers)
     billImage?: string; // Base64 string of the attached bill
 }
 
@@ -120,7 +121,7 @@ export interface AuditTrail {
     id: string;
     timestamp: string;
     action: 'create' | 'update' | 'delete';
-    entityType: 'transaction' | 'investment-log';
+    entityType: 'transaction' | 'investment-log' | 'account';
     entityId: string;
     details: {
         previous?: any;

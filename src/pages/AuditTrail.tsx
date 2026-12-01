@@ -9,7 +9,7 @@ export function AuditTrail() {
     const { auditTrails, accounts } = useFinanceStore(useShallow((s) => ({ auditTrails: s.auditTrails, accounts: s.accounts })));
 
     const getAccountName = (id: string) => {
-        return accounts.find(a => a.id === id)?.name || 'Unknown Account';
+        return accounts.find(a => a.id === id)?.name || 'Deleted account';
     };
 
     const getActionIcon = (action: string) => {
@@ -55,7 +55,9 @@ export function AuditTrail() {
                             <div className="flex items-start justify-between mb-2">
                                 <div className="flex items-center space-x-2">
                                     {getActionIcon(log.action)}
-                                    <span className="text-sm font-semibold text-gray-900">{getActionLabel(log.action)}</span>
+                                    <span className="text-sm font-semibold text-gray-900">
+                                        {log.entityType === 'account' ? `Balance Edited: ${log.details.current?.name ?? 'Account'}` : getActionLabel(log.action)}
+                                    </span>
                                 </div>
                                 <span className="text-[10px] text-gray-400">
                                     {format(new Date(log.timestamp), 'MMM d, h:mm a')}

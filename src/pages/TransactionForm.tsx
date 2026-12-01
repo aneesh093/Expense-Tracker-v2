@@ -22,6 +22,7 @@ export function TransactionForm() {
         return sorted.find(c => c.type === 'expense')?.id || categories[0]?.id || '';
     });
     const [sectionId, setSectionId] = useState<string>('');
+    const [toSectionId, setToSectionId] = useState<string>('');
     const [selectedEventId, setSelectedEventId] = useState<string>('');
     const [note, setNote] = useState(() => {
         const sorted = categories.slice().sort((a, b) => a.name.localeCompare(b.name));
@@ -118,6 +119,7 @@ export function TransactionForm() {
             const categoryId = category ? category.id : (categories[0]?.id || '');
             setSelectedCategory(categoryId);
             setSectionId(transaction.sectionId || '');
+            setToSectionId(transaction.toSectionId || '');
             setSelectedEventId(transaction.eventId || '');
             setNote(transaction.note || '');
             let formattedDate = '';
@@ -136,7 +138,8 @@ export function TransactionForm() {
             }
             setTransactionDate(formattedDate);
             setExcludeFromBalance(!!transaction.excludeFromBalance);
-            setIsBillPayment(!!transaction.isBillPayment);
+            // Unset counts as a bill payment in card calculations, so load it as ON (not false)
+            setIsBillPayment(transaction.isBillPayment !== false);
             setIsAdjustment(!!transaction.isAdjustment);
             setBillImage(transaction.billImage);
             setIsEditing(true);
@@ -309,7 +312,10 @@ export function TransactionForm() {
 
         // Account base balance (revert previous expense if editing this account)
         let accBal = selectedAccount.balance;
-        if (existingTransaction && !existingTransaction.excludeFromBalance && existingTransaction.type === 'expense' && existingTransaction.accountId === selectedAccountId) {
+        const revertsOld = !!existingTransaction && !existingTransaction.excludeFromBalance &&
+            (existingTransaction.type === 'expense' || existingTransaction.type === 'transfer') &&
+            existingTransaction.accountId === selectedAccountId;
+        if (revertsOld) {
             accBal += existingTransaction.amount;
         }
 
@@ -318,7 +324,7 @@ export function TransactionForm() {
             const selectedSection = selectedAccount.sections.find(s => s.id === sectionId);
             if (selectedSection) {
                 let secBal = selectedSection.amount;
-                if (existingTransaction && !existingTransaction.excludeFromBalance && existingTransaction.type === 'expense' && existingTransaction.accountId === selectedAccountId && existingTransaction.sectionId === sectionId) {
+                if (revertsOld && existingTransaction.sectionId === sectionId) {
                     secBal += existingTransaction.amount;
                 }
                 return Math.min(accBal, secBal);
@@ -329,7 +335,8 @@ export function TransactionForm() {
     }, [selectedAccount, isBalanceRestricted, existingTransaction, selectedAccountId, sectionId]);
 
     const parsedAmount = parseFloat(amount || '0');
-    const isOverBalance = type === 'expense' && !excludeFromBalance && isBalanceRestricted && parsedAmount > availableBalance;
+    // Transfers out are limited by the balance too, not only expenses
+    const isOverBalance = (type === 'expense' || type === 'transfer') && !excludeFromBalance && isBalanceRestricted && parsedAmount > availableBalance;
 
     const isOverLimit = type === 'expense' && (
         (activeCategory?.limit && (monthlyCategorySpending.total + parsedAmount) > activeCategory.limit) ||
@@ -361,6 +368,16 @@ export function TransactionForm() {
         }
     };
 
+    // Editing keeps the transaction's original time of day (it used to be reset to "now" on every save,
+    // which reordered transactions and could move one across a card statement boundary).
+    const buildTransactionDate = () => {
+        const original = isEditing ? existingTransaction?.date : undefined;
+        const time = original
+            ? new Date(original).toTimeString().slice(0, 8)
+            : new Date().toTimeString().slice(0, 8);
+        return new Date(transactionDate + 'T' + time).toISOString();
+    };
+
     const handleSubmit = () => {
         const value = parseFloat(amount);
         if (value <= 0) return;
@@ -369,7 +386,7 @@ export function TransactionForm() {
             return;
         }
         if (isOverBalance) {
-            alert(`Expense amount exceeds the available balance of ${formatCurrency(availableBalance)}.`);
+            alert(`Amount exceeds the available balance of ${formatCurrency(availableBalance)}.`);
             return;
         }
         if (type === 'transfer') {
@@ -394,18 +411,25 @@ export function TransactionForm() {
             amount: value,
             type,
             category: categoryName,
-            date: new Date(transactionDate + 'T' + new Date().toTimeString().slice(0, 8)).toISOString(),
+            date: buildTransactionDate(),
             note,
             eventId: selectedEventId || undefined,
             sectionId: sectionId || undefined,
+            toSectionId: type === 'transfer' && toSectionId ? toSectionId : undefined,
             excludeFromBalance,
             isBillPayment: type === 'transfer' && isToCreditCard ? isBillPayment : undefined,
             isAdjustment: type === 'expense' && isCreditCard ? isAdjustment : undefined,
             billImage: type === 'expense' ? billImage : undefined
         };
 
+        const result = isEditing && id ? editTransaction(id, transactionData) : addTransaction(transactionData);
+        if (!result.ok) {
+            // Nothing was saved: say why instead of showing "saved"
+            alert(result.error);
+            return;
+        }
+
         if (isEditing && id) {
-            editTransaction(id, transactionData);
             setInitialValues({
                 amount: value.toString(),
                 note,
@@ -417,7 +441,6 @@ export function TransactionForm() {
                 billImage: type === 'expense' ? billImage : undefined,
             });
         } else {
-            addTransaction(transactionData);
             setAmount('0');
             setBillImage(undefined);
         }
@@ -429,8 +452,12 @@ export function TransactionForm() {
 
     const handleDeleteTransaction = () => {
         if (id && confirm('Are you sure you want to delete this transaction?')) {
+            const result = deleteTransaction(id);
+            if (!result.ok) {
+                alert(result.error);
+                return;
+            }
             markAsSaved();
-            deleteTransaction(id);
             setIsSaved(true);
             navigate(-1);
         }
@@ -489,7 +516,7 @@ export function TransactionForm() {
                     <div className="mt-4 px-4 py-2 border rounded-lg flex items-center space-x-2 animate-in fade-in zoom-in duration-200 bg-red-50 border-red-200">
                         <div className="w-2 h-2 rounded-full animate-pulse bg-red-500 flex-shrink-0" />
                         <p className="text-[11px] font-bold uppercase tracking-tight text-red-700">
-                            Expense exceeds available balance of {formatCurrency(availableBalance)}
+                            Amount exceeds available balance of {formatCurrency(availableBalance)}
                         </p>
                     </div>
                 )}
@@ -579,7 +606,7 @@ export function TransactionForm() {
                         <div className="relative">
                             <select
                                 value={toAccountId}
-                                onChange={(e) => setToAccountId(e.target.value)}
+                                onChange={(e) => { setToAccountId(e.target.value); setToSectionId(''); }}
                                 className="appearance-none bg-transparent font-medium text-gray-900 pr-8 text-right focus:outline-none"
                             >
                                 <option value="" disabled>Select Account</option>
@@ -593,7 +620,29 @@ export function TransactionForm() {
                             <ChevronDown size={16} className="absolute right-0 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
                         </div>
                     </div>
-                ) : (
+                ) : null}
+
+                {/* Destination section (transfers into an account with sections) */}
+                {type === 'transfer' && targetAccount?.sections && targetAccount.sections.length > 0 && (
+                    <div className="flex items-center justify-between bg-gray-50 p-4 rounded-xl animate-in fade-in zoom-in duration-200">
+                        <span className="text-gray-500 text-sm font-medium">To Section</span>
+                        <div className="relative">
+                            <select
+                                value={toSectionId}
+                                onChange={(e) => setToSectionId(e.target.value)}
+                                className="appearance-none bg-transparent font-medium text-gray-900 pr-8 text-right focus:outline-none cursor-pointer"
+                            >
+                                <option value="">None</option>
+                                {targetAccount.sections.map(sec => (
+                                    <option key={sec.id} value={sec.id}>{sec.name} ({formatCurrency(sec.amount)})</option>
+                                ))}
+                            </select>
+                            <ChevronDown size={16} className="absolute right-0 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+                        </div>
+                    </div>
+                )}
+
+                {type !== 'transfer' ? (
                     <div className="flex items-center justify-between bg-gray-50 p-4 rounded-xl">
                         <span className="text-gray-500 text-sm font-medium">Category</span>
                         <div className="relative">
@@ -613,7 +662,7 @@ export function TransactionForm() {
                             <ChevronDown size={16} className="absolute right-0 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
                         </div>
                     </div>
-                )}
+                ) : null}
 
                 {/* Bill Payment Toggle for CC Transfers */}
                 {type === 'transfer' && isToCreditCard && (

@@ -137,8 +137,9 @@ export function Mandates() {
     };
 
     const handleRunNow = async (mandateId: string) => {
-        if (window.confirm('Execute this mandate now?')) {
-            await runMandate(mandateId);
+        if (window.confirm('Execute this mandate now? It will count as the payment for its next due month.')) {
+            const result = await runMandate(mandateId);
+            if (!result.ok) alert(`The mandate didn't run. ${result.error}`);
         }
     };
 

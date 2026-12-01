@@ -228,7 +228,7 @@ export function Reports() {
                 // 4. Neither -> Category
                 let key = t.category;
                 if (isCategoryFiltered) {
-                    key = accounts.find(a => a.id === t.accountId)?.name || 'Unknown';
+                    key = accounts.find(a => a.id === t.accountId)?.name || 'Deleted account';
                 } else if (isEventFiltered) {
                     key = t.category;
                 }
@@ -374,7 +374,7 @@ export function Reports() {
 
                 let key = t.category;
                 if (isCategoryFiltered) {
-                    key = accounts.find(a => a.id === t.accountId)?.name || 'Unknown';
+                    key = accounts.find(a => a.id === t.accountId)?.name || 'Deleted account';
                 } else if (isEventFiltered) {
                     key = t.category;
                 }
