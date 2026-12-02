@@ -2,6 +2,7 @@ import { useNavigate } from 'react-router-dom';
 import { useMemo, useState } from 'react';
 import { useFinanceStore } from '../store/useFinanceStore';
 import { useShallow } from 'zustand/react/shallow';
+import { isAccountTypeHidden } from '../lib/accountTypes';
 import {
     format,
     startOfMonth,
@@ -35,9 +36,9 @@ export function Dashboard() {
         events,
         isBalanceHidden,
         toggleBalanceHidden,
-        isAccountTypeHidden,
+        hiddenAccountTypes,
         getCreditCardStats
-    } = useFinanceStore(useShallow((s) => ({ accounts: s.accounts, transactions: s.transactions, events: s.events, isBalanceHidden: s.isBalanceHidden, toggleBalanceHidden: s.toggleBalanceHidden, isAccountTypeHidden: s.isAccountTypeHidden, getCreditCardStats: s.getCreditCardStats })));
+    } = useFinanceStore(useShallow((s) => ({ accounts: s.accounts, transactions: s.transactions, events: s.events, isBalanceHidden: s.isBalanceHidden, toggleBalanceHidden: s.toggleBalanceHidden, hiddenAccountTypes: s.hiddenAccountTypes, getCreditCardStats: s.getCreditCardStats })));
 
     const [spendViewMode, setSpendViewMode] = useState<'week' | 'month'>('week');
     const [weekOffset, setWeekOffset] = useState(0);
@@ -59,7 +60,7 @@ export function Dashboard() {
                 group = isInvestmentType ? 'investment' : 'banking';
             }
 
-            if (isAccountTypeHidden(acc.type, group)) {
+            if (isAccountTypeHidden(hiddenAccountTypes, acc.type, group)) {
                 return sum;
             }
 
@@ -81,7 +82,7 @@ export function Dashboard() {
 
             return sum + acc.balance;
         }, 0);
-    }, [accounts, transactions, isAccountTypeHidden, getCreditCardStats]);
+    }, [accounts, transactions, hiddenAccountTypes, getCreditCardStats]);
 
     // Week Spend Data
     const weekSpendData = useMemo(() => {

@@ -119,7 +119,6 @@ interface FinanceState {
     // Stores type keys like "credit", "land", "banking-other", "investment-other"
     hiddenAccountTypes: string[];
     toggleAccountTypeVisibility: (type: AccountType, group?: 'banking' | 'investment') => void;
-    isAccountTypeHidden: (type: AccountType, group?: 'banking' | 'investment') => boolean;
 
     reportSortBy: 'date' | 'amount';
     setReportSortBy: (sortBy: 'date' | 'amount') => void;
@@ -306,16 +305,6 @@ export const useFinanceStore = create<FinanceState>()((set, get) => ({
         if (get().passcode) {
             set({ isLocked: true });
         }
-    },
-
-    isAccountTypeHidden: (type, group) => {
-        const state = get();
-        // For 'other' type, check group-specific key
-        if (type === 'other' && group) {
-            return state.hiddenAccountTypes.includes(`${group}-other`);
-        }
-        // For all other types, check the type directly
-        return state.hiddenAccountTypes.includes(type);
     },
 
     toggleAccountTypeVisibility: (type, group) => {
