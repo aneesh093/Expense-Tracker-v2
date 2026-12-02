@@ -2,6 +2,7 @@ import { useNavigate } from 'react-router-dom';
 import { useFinanceStore } from '../store/useFinanceStore';
 import { ArrowLeft, Download, Upload, Clock, Loader2 } from 'lucide-react';
 import { useState } from 'react';
+import { isSignedIn } from '../lib/sync';
 import { downloadBackup, readBackup, type BackupContents } from '../lib/backup';
 
 export function BackupConfiguration() {
@@ -53,6 +54,7 @@ export function BackupConfiguration() {
                 `Replace everything in the app?\n\n` +
                 `Now: ${accounts.length} accounts, ${transactions.length} transactions\n` +
                 `Backup: ${data.accounts.length} accounts, ${data.transactions.length} transactions\n\n` +
+                (isSignedIn() ? `⚠️ Sync is on: this replaces the data on ALL your devices.\n\n` : '') +
                 `Anything added since this backup will be gone. A backup of your current data is downloaded first.`
             );
             if (!proceed) return;

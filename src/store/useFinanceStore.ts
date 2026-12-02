@@ -2,10 +2,10 @@ import { create } from 'zustand';
 import { liveQuery } from 'dexie';
 import { type Account, type AccountType, type AccountOrderMode, type Transaction, type Category, type Event, type Mandate, type AuditTrail, type InvestmentLog, type EventLog, type EventPlan, type FinanceSettings } from '../types';
 import { db, dbHelpers, migrateFromLocalStorage, convertLegacyAccounts } from '../lib/db';
-import { readSharedSettings, saveSetting, seedSharedSettings, adoptSharedSettings, restoreSettings, DEFAULT_TYPE_ORDER } from '../lib/settings';
+import { readSharedSettings, saveSetting, adoptSharedSettings, restoreSettings, DEFAULT_TYPE_ORDER } from '../lib/settings';
 import { computeCreditCardStats, type CreditCardStats } from '../lib/creditCard';
 import { getLocalYYYYMMDD, clampDayToMonth, getNextMandateExecutionDateStr, isMandateDue, mandatePaymentId } from '../lib/mandateDates';
-import { applyTransaction, validateTransaction, changedAccounts, deriveAccounts, withOpening, ok, fail, type TxResult } from '../lib/ledger';
+import { isBalanceRestricted, applyTransaction, validateTransaction, changedAccounts, deriveAccounts, withOpening, ok, fail, type TxResult } from '../lib/ledger';
 
 // Credit card stats cache, keyed by the transactions array (a new array on every change)
 const ccStatsCache = new WeakMap<Transaction[], { accounts: Account[]; results: Map<string, CreditCardStats> }>();
@@ -232,7 +232,16 @@ function followDatabase(set: StoreSet, get: StoreGet) {
         // Read together, so a balance never mixes new accounts with old transactions
         follow(
             () => db.transaction('r', db.accounts, db.transactions, () => Promise.all([dbHelpers.getAllAccounts(), dbHelpers.getAllTransactions()])),
-            ([accounts, transactions]) => set({ accounts: deriveAccounts(accounts, transactions), transactions })
+            ([rows, transactions]) => {
+                const accounts = deriveAccounts(rows, transactions);
+                // Two devices can spend the same money while offline; say so when it shows up
+                const before = new Map(get().accounts.map((a) => [a.id, a.balance]));
+                const overdrawn = accounts.filter((a) => isBalanceRestricted(a) && a.balance < 0 && (before.get(a.id) ?? -1) >= 0);
+                set({ accounts, transactions });
+                if (overdrawn.length) {
+                    get().showNotice('error', `Balance below zero: ${overdrawn.map((a) => a.name).join(', ')}. Entries from different devices may add up to more than was there.`);
+                }
+            }
         ),
         follow(dbHelpers.getAllCategories, (categories) => set({ categories })),
         follow(dbHelpers.getAllEvents, (events) => set({ events })),
@@ -351,7 +360,6 @@ export const useFinanceStore = create<FinanceState>()((set, get) => ({
             await migrateFromLocalStorage();
 
             await convertLegacyAccounts();
-            await seedSharedSettings();
             await followDatabase(set, get);
 
             set({ isInitialized: true, isLocked: !!localStorage.getItem('finance-passcode') });
@@ -663,6 +671,11 @@ export const useFinanceStore = create<FinanceState>()((set, get) => ({
     importData: async (data: { accounts: Account[], transactions: Transaction[], categories: Category[], events?: Event[], mandates?: Mandate[], auditTrails?: AuditTrail[], investmentLogs?: InvestmentLog[], eventLogs?: EventLog[], eventPlans?: EventPlan[], settings?: FinanceSettings }) => {
         try {
             // Old backups have no opening balances: work them out so the restored balances stay the same
+            // Drop sync ownership marks, so a backup can be restored under any sign-in
+            for (const rows of Object.values(data)) {
+                if (!Array.isArray(rows)) continue;
+                for (const row of rows as { owner?: string; realmId?: string }[]) { delete row.owner; delete row.realmId; }
+            }
             const accounts = (data.accounts ?? []).map((a) => a.openingBalance === undefined ? withOpening(a, data.transactions ?? []) : a);
             // Replace everything inside one IndexedDB transaction: if any write fails,
             // nothing is cleared and the existing data stays intact. The store follows by itself.

@@ -1,13 +1,16 @@
 import { exportDB, importDB } from 'dexie-export-import';
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
 import type { Table } from 'dexie';
-import { db } from './db';
+import { db, DATA_TABLES } from './db';
 import { readAllSettings } from './settings';
 import type { FinanceSettings } from '../types';
 
 /** Download a ZIP of the whole database plus settings. */
 export async function downloadBackup(prefix = 'finance_backup') {
-    const database = await exportDB(db, { prettyJson: false });
+    const database = await exportDB(db, {
+        prettyJson: false,
+        skipTables: db.tables.map((t) => t.name).filter((name) => !DATA_TABLES.includes(name)),
+    });
     const zipped = zipSync({
         'database.json': new Uint8Array(await database.arrayBuffer()),
         'settings.json': strToU8(JSON.stringify(readAllSettings())),
@@ -40,7 +43,7 @@ export async function readBackup(file: File): Promise<BackupContents> {
     try {
         const contents: Record<string, unknown[]> = {};
         for (const table of temp.tables as Table[]) {
-            if (table.name !== 'settings') contents[table.name] = await table.toArray();
+            if (table.name !== 'settings' && DATA_TABLES.includes(table.name)) contents[table.name] = await table.toArray();
         }
         const settings = files['settings.json'] ? JSON.parse(strFromU8(files['settings.json'])) : undefined;
         return { ...contents, settings } as BackupContents;
