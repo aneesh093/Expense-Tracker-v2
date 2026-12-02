@@ -30,3 +30,18 @@ export const getNextMandateExecutionDateStr = (mandate: Mandate): string => {
 
     return getLocalYYYYMMDD(execDate);
 };
+
+/**
+ * Should this mandate run automatically today? Compares with >= so a payment already made
+ * for a LATER month (paid early) doesn't make this month run again.
+ */
+export const isMandateDue = (mandate: Mandate, today: Date): boolean => {
+    const month = getLocalYYYYMMDD(today).substring(0, 7);
+    const done = (date?: string) => !!date && date.substring(0, 7) >= month;
+    return mandate.isEnabled &&
+        today.getDate() >= clampDayToMonth(today.getFullYear(), today.getMonth(), mandate.dayOfMonth) &&
+        !done(mandate.lastRunDate) && !done(mandate.lastSkippedDate);
+};
+
+/** One fixed ID per mandate per month, so two devices running it record the SAME payment, not two. */
+export const mandatePaymentId = (mandateId: string, runDate: string) => `mandate-${mandateId}-${runDate.substring(0, 7)}`;

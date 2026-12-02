@@ -120,7 +120,11 @@ export function Accounts() {
         setSections([]);
     }, []);
 
+    // The account as it was when the form opened, so saving only writes what was actually changed here
+    const editingOriginalRef = React.useRef<Account | null>(null);
+
     const handleEdit = React.useCallback((account: Account) => {
+        editingOriginalRef.current = account;
         setEditingId(account.id);
         setName(account.name);
         setSubName(account.subName || '');
@@ -300,7 +304,13 @@ export function Accounts() {
         }
 
         if (editingId) {
-            updateAccount(editingId, accountData);
+            // Writing back untouched fields (above all the balance) would undo changes made meanwhile elsewhere
+            const original = editingOriginalRef.current;
+            const changed = Object.fromEntries(
+                Object.entries(accountData).filter(([key, value]) =>
+                    !original || JSON.stringify(original[key as keyof Account]) !== JSON.stringify(value))
+            ) as Partial<Account>;
+            updateAccount(editingId, changed);
         } else {
             addAccount({
                 ...accountData,

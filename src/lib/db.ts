@@ -1,4 +1,5 @@
 import Dexie, { type Table } from 'dexie';
+import { withOpening } from './ledger';
 import { type Account, type Transaction, type Category, type Event, type Mandate, type AuditTrail, type InvestmentLog, type EventLog, type EventPlan } from '../types';
 
 export class FinanceDatabase extends Dexie {
@@ -11,6 +12,7 @@ export class FinanceDatabase extends Dexie {
     investmentLogs!: Table<InvestmentLog, string>;
     eventLogs!: Table<EventLog, string>;
     eventPlans!: Table<EventPlan, string>;
+    settings!: Table<{ id: string; value: string }, string>;
 
     constructor() {
         super('FinanceDB');
@@ -92,10 +94,23 @@ export class FinanceDatabase extends Dexie {
             eventLogs: 'id, eventId, date',
             eventPlans: 'id, eventId, date'
         });
+
+        // Version 9: shared settings (other tables are unchanged and carried over)
+        this.version(9).stores({ settings: 'id' });
     }
 }
 
 export const db = new FinanceDatabase();
+
+/** Give accounts saved by older versions an opening balance, keeping the balance they show today. */
+export async function convertLegacyAccounts() {
+    await db.transaction('rw', db.accounts, db.transactions, async () => {
+        const legacy = (await db.accounts.toArray()).filter((a) => a.openingBalance === undefined);
+        if (!legacy.length) return;
+        const transactions = await db.transactions.toArray();
+        await db.accounts.bulkPut(legacy.map((a) => withOpening(a, transactions)));
+    });
+}
 
 // Migration helper: Import data from localStorage
 export async function migrateFromLocalStorage() {

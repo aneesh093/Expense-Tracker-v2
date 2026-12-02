@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { useFinanceStore } from '../store/useFinanceStore';
+import { readAllSettings } from '../lib/settings';
 
 export function useBackupScheduler() {
     // Only re-run when initialization finishes; data is read fresh via getState() at backup time,
@@ -48,21 +49,7 @@ export function useBackupScheduler() {
                     investmentLogs,
                     eventLogs,
                     eventPlans,
-                    settings: {
-                        isBalanceHidden: localStorage.getItem('finance-privacy-mode') !== 'false',
-                        isAccountsBalanceHidden: localStorage.getItem('finance-accounts-privacy-mode') === 'true',
-                        hiddenAccountTypes: JSON.parse(localStorage.getItem('finance-hidden-account-types') || '["credit","land","insurance"]'),
-                        reportSortBy: localStorage.getItem('finance-report-sort-by') || 'date',
-                        showEventsInReport: localStorage.getItem('finance-show-events-in-report') !== 'false',
-                        showLogsInReport: localStorage.getItem('finance-show-logs-in-report') !== 'false',
-                        showManualInReport: localStorage.getItem('finance-show-manual-in-report') !== 'false',
-                        pdfIncludeCharts: localStorage.getItem('finance-pdf-include-charts') !== 'false',
-                        pdfIncludeAccountSummary: localStorage.getItem('finance-pdf-include-account-summary') !== 'false',
-                        pdfIncludeTransactions: localStorage.getItem('finance-pdf-include-transactions') !== 'false',
-                        pdfIncludeEventSummary: localStorage.getItem('finance-pdf-include-event-summary') !== 'false',
-                        autoBackupEnabled: localStorage.getItem('auto-backup-enabled') !== 'false',
-                        showInvestmentAccounts: localStorage.getItem('finance-show-investment-accounts') !== 'false',
-                    },
+                    settings: readAllSettings(),
                     exportDate: new Date().toISOString(),
                     version: '1.0'
                 };

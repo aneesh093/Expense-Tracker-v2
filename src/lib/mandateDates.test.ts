@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { clampDayToMonth, getNextMandateExecutionDateStr, getLocalYYYYMMDD } from './mandateDates';
+import { isMandateDue, mandatePaymentId, clampDayToMonth, getNextMandateExecutionDateStr, getLocalYYYYMMDD } from './mandateDates';
 import type { Mandate } from '../types';
 
 const mandate = (dayOfMonth: number, extra: Partial<Mandate> = {}): Mandate => ({
@@ -39,5 +39,24 @@ describe('getNextMandateExecutionDateStr', () => {
 describe('getLocalYYYYMMDD', () => {
     it('formats in local time', () => {
         expect(getLocalYYYYMMDD(new Date(2026, 0, 5, 23, 59))).toBe('2026-01-05');
+    });
+});
+
+describe('isMandateDue', () => {
+    const today = new Date(2026, 11, 10);
+    it('runs once the day has arrived, if not run or skipped this month', () => {
+        expect(isMandateDue(mandate(5), today)).toBe(true);
+        expect(isMandateDue(mandate(15), today)).toBe(false);
+        expect(isMandateDue(mandate(5, { isEnabled: false }), today)).toBe(false);
+        expect(isMandateDue(mandate(5, { lastRunDate: '2026-11-05' }), today)).toBe(true);
+        expect(isMandateDue(mandate(5, { lastRunDate: '2026-12-05' }), today)).toBe(false);
+        expect(isMandateDue(mandate(5, { lastSkippedDate: '2026-12-05' }), today)).toBe(false);
+    });
+    it('does not pay this month again after next month was paid early', () => {
+        expect(isMandateDue(mandate(5, { lastRunDate: '2027-01-05' }), today)).toBe(false);
+    });
+    it('gives one payment ID per mandate per month', () => {
+        expect(mandatePaymentId('m', '2026-12-05')).toBe(mandatePaymentId('m', '2026-12-31'));
+        expect(mandatePaymentId('m', '2026-12-05')).not.toBe(mandatePaymentId('m', '2027-01-05'));
     });
 });

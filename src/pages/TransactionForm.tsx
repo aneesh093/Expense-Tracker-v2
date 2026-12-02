@@ -6,6 +6,7 @@ import { type Transaction, type TransactionType } from '../types';
 import { ArrowLeft, ChevronDown, Check, Trash2 } from 'lucide-react';
 import { cn, generateId, formatCurrency } from '../lib/utils';
 import { useUnsavedChanges } from '../hooks/useUnsavedChanges';
+import { shrinkImage } from '../lib/image';
 
 export function TransactionForm() {
     const navigate = useNavigate();
@@ -369,18 +370,18 @@ export function TransactionForm() {
         }
     };
 
-    const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
-        if (file) {
-            if (file.size > 2 * 1024 * 1024) {
-                alert("File size must be less than 2MB.");
-                return;
-            }
-            const reader = new FileReader();
-            reader.onloadend = () => {
-                setBillImage(reader.result as string);
-            };
-            reader.readAsDataURL(file);
+        e.target.value = ''; // so the same file can be picked again
+        if (!file) return;
+        if (file.size > 20 * 1024 * 1024) {
+            alert('That photo is larger than 20 MB. Please choose a smaller one.');
+            return;
+        }
+        try {
+            setBillImage(await shrinkImage(file));
+        } catch {
+            alert("That file couldn't be read as a photo. Try a JPG or PNG.");
         }
     };
 
