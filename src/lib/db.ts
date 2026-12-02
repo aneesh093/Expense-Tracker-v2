@@ -1,4 +1,12 @@
 import Dexie, { type Table } from 'dexie';
+import dexieCloud from 'dexie-cloud-addon';
+import { withOpening } from './ledger';
+
+/** Address of the sync database (not a secret). Set VITE_DEXIE_CLOUD_URL to "" to build without sync. */
+export const CLOUD_URL: string = import.meta.env.VITE_DEXIE_CLOUD_URL ?? 'https://zb7e1snxo.dexie.cloud';
+
+/** The app's own tables. Sync adds internal ones (login tokens etc.) that must never end up in a backup. */
+export const DATA_TABLES = ['accounts', 'transactions', 'categories', 'events', 'mandates', 'auditTrails', 'investmentLogs', 'eventLogs', 'eventPlans', 'settings'];
 import { type Account, type Transaction, type Category, type Event, type Mandate, type AuditTrail, type InvestmentLog, type EventLog, type EventPlan } from '../types';
 
 export class FinanceDatabase extends Dexie {
@@ -11,9 +19,10 @@ export class FinanceDatabase extends Dexie {
     investmentLogs!: Table<InvestmentLog, string>;
     eventLogs!: Table<EventLog, string>;
     eventPlans!: Table<EventPlan, string>;
+    settings!: Table<{ id: string; value: string }, string>;
 
     constructor() {
-        super('FinanceDB');
+        super('FinanceDB', CLOUD_URL ? { addons: [dexieCloud] } : undefined);
 
         // Version 1: Initial schema
         this.version(1).stores({
@@ -92,10 +101,34 @@ export class FinanceDatabase extends Dexie {
             eventLogs: 'id, eventId, date',
             eventPlans: 'id, eventId, date'
         });
+
+        // Version 9: shared settings (other tables are unchanged and carried over)
+        this.version(9).stores({ settings: 'id' });
+
+        // Version 10: same tables; lets the sync add-on create its own
+        this.version(10).stores({});
+
+        if (CLOUD_URL) {
+            this.cloud.configure({
+                databaseUrl: CLOUD_URL,
+                requireAuth: false,   // works without an account; syncs only after signing in
+                nameSuffix: false,    // keep using the existing local database, not a new empty one
+            });
+        }
     }
 }
 
 export const db = new FinanceDatabase();
+
+/** Give accounts saved by older versions an opening balance, keeping the balance they show today. */
+export async function convertLegacyAccounts() {
+    await db.transaction('rw', db.accounts, db.transactions, async () => {
+        const legacy = (await db.accounts.toArray()).filter((a) => a.openingBalance === undefined);
+        if (!legacy.length) return;
+        const transactions = await db.transactions.toArray();
+        await db.accounts.bulkPut(legacy.map((a) => withOpening(a, transactions)));
+    });
+}
 
 // Migration helper: Import data from localStorage
 export async function migrateFromLocalStorage() {

@@ -32,7 +32,10 @@ export function LogForm() {
 
     const { markAsSaved } = useUnsavedChanges(hasUnsavedChanges);
 
+    const loadedIdRef = useRef<string | null>(null);
     useEffect(() => {
+        // Load once: live database updates must not overwrite what's being typed
+        if (id && loadedIdRef.current === id) return;
         const eventIdParam = searchParams.get('eventId');
         if (eventIdParam) {
             setSelectedEventId(eventIdParam);
@@ -41,6 +44,7 @@ export function LogForm() {
         if (id) {
             const log = eventLogs.find(l => l.id === id);
             if (log) {
+                loadedIdRef.current = id;
                 setAmount(log.amount.toString());
                 setType(log.type);
                 setSelectedEventId(log.eventId || '');

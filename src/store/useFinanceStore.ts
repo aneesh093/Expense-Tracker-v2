@@ -1,14 +1,16 @@
 import { create } from 'zustand';
+import { liveQuery } from 'dexie';
 import { type Account, type AccountType, type AccountOrderMode, type Transaction, type Category, type Event, type Mandate, type AuditTrail, type InvestmentLog, type EventLog, type EventPlan, type FinanceSettings } from '../types';
-import { db, dbHelpers, migrateFromLocalStorage } from '../lib/db';
+import { db, dbHelpers, migrateFromLocalStorage, convertLegacyAccounts } from '../lib/db';
+import { readSharedSettings, saveSetting, adoptSharedSettings, restoreSettings, DEFAULT_TYPE_ORDER } from '../lib/settings';
 import { computeCreditCardStats, type CreditCardStats } from '../lib/creditCard';
-import { getLocalYYYYMMDD, clampDayToMonth, getNextMandateExecutionDateStr } from '../lib/mandateDates';
-import { applyTransaction, validateTransaction, changedAccounts, ok, fail, type TxResult } from '../lib/ledger';
+import { getLocalYYYYMMDD, clampDayToMonth, getNextMandateExecutionDateStr, isMandateDue, mandatePaymentId } from '../lib/mandateDates';
+import { isBalanceRestricted, applyTransaction, validateTransaction, changedAccounts, deriveAccounts, withOpening, ok, fail, type TxResult } from '../lib/ledger';
 
 // Credit card stats cache, keyed by the transactions array (a new array on every change)
 const ccStatsCache = new WeakMap<Transaction[], { accounts: Account[]; results: Map<string, CreditCardStats> }>();
 
-export const DEFAULT_ACCOUNT_TYPE_ORDER: AccountType[] = ['savings', 'credit', 'cash', 'fixed-deposit', 'online-wallet', 'loan', 'stock', 'mutual-fund', 'land', 'insurance', 'other'];
+export const DEFAULT_ACCOUNT_TYPE_ORDER = DEFAULT_TYPE_ORDER as AccountType[];
 
 
 // Audit entries copy whole transactions; drop the (potentially large) base64 bill image
@@ -194,7 +196,9 @@ function commitLedgerChange(
     db.transaction('rw', [db.transactions, db.accounts, db.auditTrails], async () => {
         if (change.putTransactions?.length) await db.transactions.bulkPut(change.putTransactions);
         if (change.deleteTransactionIds?.length) await db.transactions.bulkDelete(change.deleteTransactionIds);
-        if (change.changedAccounts.length) await db.accounts.bulkPut(change.changedAccounts);
+        // Balances are calculated from the transactions; this stored copy is only for older versions and
+        // backups. Writing just this field can't undo a rename or section made on another device.
+        for (const a of change.changedAccounts) await db.accounts.update(a.id, { balance: a.balance });
         await db.auditTrails.add(change.audit);
     }).catch((error) => {
         console.error('Saving failed, changes rolled back:', error);
@@ -205,6 +209,56 @@ function commitLedgerChange(
         }
         get().showNotice('error', "Couldn't save your last change, so it was undone. Please try again.");
     });
+}
+
+/**
+ * Keep the store following the database: any change (this tab, another tab, later another device or a
+ * restore) shows up by itself. Resolves once everything has loaded the first time.
+ */
+function followDatabase(set: StoreSet, get: StoreGet) {
+    const follow = <T,>(query: () => Promise<T>, apply: (value: T) => void) =>
+        new Promise<void>((resolve, reject) => {
+            liveQuery(query).subscribe({
+                next: (value) => { apply(value); resolve(); },
+                error: (error) => {
+                    console.error('Reading the database failed:', error);
+                    get().showNotice('error', "Couldn't read your saved data. Please reload the app.");
+                    reject(error);
+                },
+            });
+        });
+
+    return Promise.all([
+        // Read together, so a balance never mixes new accounts with old transactions
+        follow(
+            () => db.transaction('r', db.accounts, db.transactions, () => Promise.all([dbHelpers.getAllAccounts(), dbHelpers.getAllTransactions()])),
+            ([rows, transactions]) => {
+                const accounts = deriveAccounts(rows, transactions);
+                // Two devices can spend the same money while offline; say so when it shows up
+                const before = new Map(get().accounts.map((a) => [a.id, a.balance]));
+                const overdrawn = accounts.filter((a) => isBalanceRestricted(a) && a.balance < 0 && (before.get(a.id) ?? -1) >= 0);
+                set({ accounts, transactions });
+                if (overdrawn.length) {
+                    get().showNotice('error', `Balance below zero: ${overdrawn.map((a) => a.name).join(', ')}. Entries from different devices may add up to more than was there.`);
+                }
+            }
+        ),
+        follow(dbHelpers.getAllCategories, (categories) => set({ categories })),
+        follow(dbHelpers.getAllEvents, (events) => set({ events })),
+        follow(dbHelpers.getAllMandates, (mandates) => set({ mandates })),
+        follow(dbHelpers.getAllAuditTrails, (auditTrails) => set({ auditTrails })),
+        follow(dbHelpers.getInvestmentLogs, (investmentLogs) => set({ investmentLogs })),
+        follow(dbHelpers.getAllEventLogs, (eventLogs) => set({ eventLogs })),
+        follow(dbHelpers.getAllEventPlans, (eventPlans) => set({ eventPlans })),
+        follow(() => db.settings.toArray(), (rows) => {
+            adoptSharedSettings(rows);
+            const latest = readSharedSettings();
+            const state = get();
+            // Compare with the store, not localStorage: another tab of this browser has already updated that
+            const changed = (Object.keys(latest) as (keyof typeof latest)[]).some((k) => JSON.stringify(latest[k]) !== JSON.stringify(state[k]));
+            if (changed) set(latest);
+        }),
+    ]);
 }
 
 let initializePromise: Promise<void> | null = null;
@@ -223,29 +277,7 @@ export const useFinanceStore = create<FinanceState>()((set, get) => ({
     isInitialized: false,
     isBalanceHidden: localStorage.getItem('finance-privacy-mode') !== 'false', // Default to true if not set
     isAccountsBalanceHidden: localStorage.getItem('finance-accounts-privacy-mode') === 'true', // Default to false
-    hiddenAccountTypes: JSON.parse(localStorage.getItem('finance-hidden-account-types') || '["credit","land","insurance"]'),
-    reportSortBy: (localStorage.getItem('finance-report-sort-by') as 'date' | 'amount') || 'date',
-    accountOrderMode: (localStorage.getItem('finance-account-order-mode') as AccountOrderMode) || 'custom',
-    accountTypeOrder: (() => {
-        try {
-            const stored = localStorage.getItem('finance-account-type-order');
-            return stored ? JSON.parse(stored) : DEFAULT_ACCOUNT_TYPE_ORDER;
-        } catch {
-            return DEFAULT_ACCOUNT_TYPE_ORDER;
-        }
-    })(),
-    showEventsInReport: localStorage.getItem('finance-show-events-in-report') !== 'false',
-    showLogsInReport: localStorage.getItem('finance-show-logs-in-report') !== 'false',
-    showManualInReport: localStorage.getItem('finance-show-manual-in-report') !== 'false',
-    showCategorySummaryInReport: localStorage.getItem('finance-show-category-summary') !== 'false',
-    showBudgetAndLimitsInReport: localStorage.getItem('finance-show-budget-limits-in-report') !== 'false',
-    pdfIncludeCharts: localStorage.getItem('finance-pdf-include-charts') !== 'false',
-    pdfIncludeAccountSummary: localStorage.getItem('finance-pdf-include-account-summary') !== 'false',
-    pdfIncludeTransactions: localStorage.getItem('finance-pdf-include-transactions') !== 'false',
-    pdfIncludeEventSummary: localStorage.getItem('finance-pdf-include-event-summary') !== 'false',
-    allowIndividualEventExport: localStorage.getItem('finance-allow-individual-event-export') === 'true',
-    showInvestmentAccounts: localStorage.getItem('finance-show-investment-accounts') !== 'false', // Default true
-    showAuditTrail: localStorage.getItem('finance-show-audit-trail') !== 'false', // Default true
+    ...readSharedSettings(),
     isLocked: false, // Will be set in initialize
     notice: null,
     activeEventId: localStorage.getItem('finance-active-event-id'),
@@ -258,16 +290,14 @@ export const useFinanceStore = create<FinanceState>()((set, get) => ({
     dismissNotice: () => set({ notice: null }),
     passcode: localStorage.getItem('finance-passcode'),
     useBiometrics: localStorage.getItem('finance-use-biometrics') === 'true',
-    incomeIncludedAccountTypes: JSON.parse(localStorage.getItem('finance-income-included-types') || '["savings","cash","credit","fixed-deposit","stock","mutual-fund","online-wallet","land","insurance","loan","other"]'),
-    expenseIncludedAccountTypes: JSON.parse(localStorage.getItem('finance-expense-included-types') || '["savings","cash","credit","fixed-deposit","stock","mutual-fund","online-wallet","land","insurance","loan","other"]'),
 
     setShowInvestmentAccounts: (show: boolean) => {
-        localStorage.setItem('finance-show-investment-accounts', String(show));
+        saveSetting('finance-show-investment-accounts', String(show));
         set({ showInvestmentAccounts: show });
     },
 
     setShowAuditTrail: (show: boolean) => {
-        localStorage.setItem('finance-show-audit-trail', String(show));
+        saveSetting('finance-show-audit-trail', String(show));
         set({ showAuditTrail: show });
     },
 
@@ -283,12 +313,12 @@ export const useFinanceStore = create<FinanceState>()((set, get) => ({
     },
 
     setIncomeIncludedAccountTypes: (types: string[]) => {
-        localStorage.setItem('finance-income-included-types', JSON.stringify(types));
+        saveSetting('finance-income-included-types', JSON.stringify(types));
         set({ incomeIncludedAccountTypes: types });
     },
 
     setExpenseIncludedAccountTypes: (types: string[]) => {
-        localStorage.setItem('finance-expense-included-types', JSON.stringify(types));
+        saveSetting('finance-expense-included-types', JSON.stringify(types));
         set({ expenseIncludedAccountTypes: types });
     },
 
@@ -316,7 +346,7 @@ export const useFinanceStore = create<FinanceState>()((set, get) => ({
                 ? state.hiddenAccountTypes.filter((t) => t !== key)
                 : [...state.hiddenAccountTypes, key];
 
-            localStorage.setItem('finance-hidden-account-types', JSON.stringify(newHiddenTypes));
+            saveSetting('finance-hidden-account-types', JSON.stringify(newHiddenTypes));
             return { hiddenAccountTypes: newHiddenTypes };
         });
     },
@@ -329,49 +359,15 @@ export const useFinanceStore = create<FinanceState>()((set, get) => ({
             // First, try to migrate from localStorage
             await migrateFromLocalStorage();
 
-            // Load all data from IndexedDB
-            const [accounts, transactions, categories, events, mandates, auditTrails, investmentLogs, eventLogs, eventPlans] = await Promise.all([
-                dbHelpers.getAllAccounts(),
-                dbHelpers.getAllTransactions(),
-                dbHelpers.getAllCategories(),
-                dbHelpers.getAllEvents(),
-                dbHelpers.getAllMandates(),
-                dbHelpers.getAllAuditTrails(),
-                dbHelpers.getInvestmentLogs(),
-                dbHelpers.getAllEventLogs(),
-                dbHelpers.getAllEventPlans()
-            ]);
+            await convertLegacyAccounts();
+            await followDatabase(set, get);
 
-            set({
-                accounts,
-                transactions,
-                categories,
-                events,
-                mandates,
-                auditTrails,
-                investmentLogs,
-                eventLogs,
-                eventPlans,
-                isInitialized: true,
-                isBalanceHidden: localStorage.getItem('finance-privacy-mode') !== 'false',
-                isAccountsBalanceHidden: localStorage.getItem('finance-accounts-privacy-mode') === 'true',
-                reportSortBy: (localStorage.getItem('finance-report-sort-by') as 'date' | 'amount') || 'date',
-                accountOrderMode: (localStorage.getItem('finance-account-order-mode') as AccountOrderMode) || 'custom',
-                accountTypeOrder: (() => {
-                    try {
-                        const stored = localStorage.getItem('finance-account-type-order');
-                        return stored ? JSON.parse(stored) : DEFAULT_ACCOUNT_TYPE_ORDER;
-                    } catch {
-                        return DEFAULT_ACCOUNT_TYPE_ORDER;
-                    }
-                })(),
-                isLocked: !!localStorage.getItem('finance-passcode')
-            });
+            set({ isInitialized: true, isLocked: !!localStorage.getItem('finance-passcode') });
 
             console.log('Store initialized from IndexedDB');
         } catch (error) {
             console.error('Error initializing store:', error);
-            set({ isInitialized: true }); // Mark as initialized even on error
+            set({ isInitialized: true, isLocked: !!localStorage.getItem('finance-passcode') }); // Stay locked even on error
         }
         })();
         return initializePromise;
@@ -432,7 +428,7 @@ export const useFinanceStore = create<FinanceState>()((set, get) => ({
     addAccount: (account) => {
         set((state) => {
             const order = state.accounts.length;
-            const newAccount = { ...account, order };
+            const newAccount = withOpening({ ...account, order }, state.transactions);
             dbHelpers.addAccount(newAccount).catch(console.error);
             return { accounts: [...state.accounts, newAccount] };
         });
@@ -440,6 +436,12 @@ export const useFinanceStore = create<FinanceState>()((set, get) => ({
 
     updateAccount: (id, updates) => {
         const previous = get().accounts.find((acc) => acc.id === id);
+        // A typed-in balance (or new sections / account type) moves the opening figures, because the
+        // balance itself is calculated from them plus the transactions
+        if (previous && ('balance' in updates || 'sections' in updates || 'type' in updates)) {
+            const { openingBalance, openingSections } = withOpening({ ...previous, ...updates }, get().transactions);
+            updates = { ...updates, openingBalance, openingSections };
+        }
         set((state) => ({
             accounts: state.accounts.map((acc) => (acc.id === id ? { ...acc, ...updates } : acc)),
         }));
@@ -587,7 +589,10 @@ export const useFinanceStore = create<FinanceState>()((set, get) => ({
 
         db.transaction('rw', [db.categories, db.transactions], async () => {
             await db.categories.update(id, updates);
-            if (retagged.length) await db.transactions.bulkPut(retagged);
+            if (renamed) {
+                await db.transactions.where('category').equals(previous.name)
+                    .filter((t) => t.type === previous.type).modify({ category: updates.name });
+            }
         }).catch((error) => {
             console.error(error);
             get().showNotice('error', "Couldn't save the category change. Please reload and try again.");
@@ -635,8 +640,8 @@ export const useFinanceStore = create<FinanceState>()((set, get) => ({
 
         db.transaction('rw', [db.events, db.transactions, db.eventLogs, db.eventPlans], async () => {
             await db.events.delete(id);
-            if (unlinkedTx.length) await db.transactions.bulkPut(unlinkedTx);
-            if (unlinkedLogs.length) await db.eventLogs.bulkPut(unlinkedLogs);
+            await db.transactions.where('eventId').equals(id).modify({ eventId: undefined });
+            await db.eventLogs.where('eventId').equals(id).modify({ eventId: undefined });
             if (planIds.length) await db.eventPlans.bulkDelete(planIds);
         }).catch((error) => {
             console.error(error);
@@ -665,130 +670,37 @@ export const useFinanceStore = create<FinanceState>()((set, get) => ({
 
     importData: async (data: { accounts: Account[], transactions: Transaction[], categories: Category[], events?: Event[], mandates?: Mandate[], auditTrails?: AuditTrail[], investmentLogs?: InvestmentLog[], eventLogs?: EventLog[], eventPlans?: EventPlan[], settings?: FinanceSettings }) => {
         try {
+            // Old backups have no opening balances: work them out so the restored balances stay the same
+            // Drop sync ownership marks, so a backup can be restored under any sign-in
+            for (const rows of Object.values(data)) {
+                if (!Array.isArray(rows)) continue;
+                for (const row of rows as { owner?: string; realmId?: string }[]) { delete row.owner; delete row.realmId; }
+            }
+            const accounts = (data.accounts ?? []).map((a) => a.openingBalance === undefined ? withOpening(a, data.transactions ?? []) : a);
             // Replace everything inside one IndexedDB transaction: if any write fails,
-            // nothing is cleared and the existing data stays intact.
+            // nothing is cleared and the existing data stays intact. The store follows by itself.
             const tables = [db.accounts, db.transactions, db.categories, db.events, db.mandates, db.auditTrails, db.investmentLogs, db.eventLogs, db.eventPlans];
             await db.transaction('rw', tables, async () => {
                 await Promise.all(tables.map((t) => t.clear()));
-                if (data.accounts?.length) await db.accounts.bulkPut(data.accounts);
-                if (data.transactions?.length) await db.transactions.bulkPut(data.transactions);
-                if (data.categories?.length) await db.categories.bulkPut(data.categories);
-                if (data.events?.length) await db.events.bulkPut(data.events);
-                if (data.mandates?.length) await db.mandates.bulkPut(data.mandates);
-                if (data.auditTrails?.length) await db.auditTrails.bulkPut(data.auditTrails);
-                if (data.investmentLogs?.length) await db.investmentLogs.bulkPut(data.investmentLogs);
-                if (data.eventLogs?.length) await db.eventLogs.bulkPut(data.eventLogs);
-                if (data.eventPlans?.length) await db.eventPlans.bulkPut(data.eventPlans);
+                await db.accounts.bulkPut(accounts);
+                await db.transactions.bulkPut(data.transactions ?? []);
+                await db.categories.bulkPut(data.categories ?? []);
+                await db.events.bulkPut(data.events ?? []);
+                await db.mandates.bulkPut(data.mandates ?? []);
+                await db.auditTrails.bulkPut(data.auditTrails ?? []);
+                await db.investmentLogs.bulkPut(data.investmentLogs ?? []);
+                await db.eventLogs.bulkPut(data.eventLogs ?? []);
+                await db.eventPlans.bulkPut(data.eventPlans ?? []);
             });
 
-            // Update state
-            set({
-                accounts: data.accounts || [],
-                transactions: data.transactions || [],
-                categories: data.categories || [],
-                events: data.events || [],
-                mandates: data.mandates || [],
-                auditTrails: data.auditTrails || [],
-                investmentLogs: data.investmentLogs || [],
-                eventLogs: data.eventLogs || [],
-                eventPlans: data.eventPlans || []
-            });
-
-            // Restore settings if present
             if (data.settings) {
-                const settings = data.settings;
-
-                if (settings.isBalanceHidden !== undefined) {
-                    localStorage.setItem('finance-privacy-mode', settings.isBalanceHidden.toString());
-                }
-                if (settings.isAccountsBalanceHidden !== undefined) {
-                    localStorage.setItem('finance-accounts-privacy-mode', settings.isAccountsBalanceHidden.toString());
-                }
-                if (settings.hiddenAccountTypes !== undefined) {
-                    localStorage.setItem('finance-hidden-account-types', JSON.stringify(settings.hiddenAccountTypes));
-                }
-                if (settings.reportSortBy !== undefined) {
-                    localStorage.setItem('finance-report-sort-by', settings.reportSortBy);
-                }
-                if (settings.accountOrderMode !== undefined) {
-                    localStorage.setItem('finance-account-order-mode', settings.accountOrderMode);
-                }
-                if (settings.accountTypeOrder !== undefined) {
-                    localStorage.setItem('finance-account-type-order', JSON.stringify(settings.accountTypeOrder));
-                }
-                if (settings.showEventsInReport !== undefined) {
-                    localStorage.setItem('finance-show-events-in-report', String(settings.showEventsInReport));
-                }
-                if (settings.showLogsInReport !== undefined) {
-                    localStorage.setItem('finance-show-logs-in-report', String(settings.showLogsInReport));
-                }
-                if (settings.showManualInReport !== undefined) {
-                    localStorage.setItem('finance-show-manual-in-report', String(settings.showManualInReport));
-                }
-                if (settings.showCategorySummaryInReport !== undefined) {
-                    localStorage.setItem('finance-show-category-summary', String(settings.showCategorySummaryInReport));
-                }
-                if (settings.showBudgetAndLimitsInReport !== undefined) {
-                    localStorage.setItem('finance-show-budget-limits-in-report', String(settings.showBudgetAndLimitsInReport));
-                }
-                if (settings.pdfIncludeCharts !== undefined) {
-                    localStorage.setItem('finance-pdf-include-charts', String(settings.pdfIncludeCharts));
-                }
-                if (settings.pdfIncludeAccountSummary !== undefined) {
-                    localStorage.setItem('finance-pdf-include-account-summary', String(settings.pdfIncludeAccountSummary));
-                }
-                if (settings.pdfIncludeTransactions !== undefined) {
-                    localStorage.setItem('finance-pdf-include-transactions', String(settings.pdfIncludeTransactions));
-                }
-                if (settings.pdfIncludeEventSummary !== undefined) {
-                    localStorage.setItem('finance-pdf-include-event-summary', String(settings.pdfIncludeEventSummary));
-                }
-                if (settings.allowIndividualEventExport !== undefined) {
-                    localStorage.setItem('finance-allow-individual-event-export', String(settings.allowIndividualEventExport));
-                }
-                if (settings.autoBackupEnabled !== undefined) {
-                    localStorage.setItem('auto-backup-enabled', String(settings.autoBackupEnabled));
-                }
-                if (settings.showInvestmentAccounts !== undefined) {
-                    localStorage.setItem('finance-show-investment-accounts', String(settings.showInvestmentAccounts));
-                }
-                if (settings.showAuditTrail !== undefined) {
-                    localStorage.setItem('finance-show-audit-trail', String(settings.showAuditTrail));
-                }
-                if (settings.incomeIncludedAccountTypes !== undefined) {
-                    localStorage.setItem('finance-income-included-types', JSON.stringify(settings.incomeIncludedAccountTypes));
-                }
-                if (settings.expenseIncludedAccountTypes !== undefined) {
-                    localStorage.setItem('finance-expense-included-types', JSON.stringify(settings.expenseIncludedAccountTypes));
-                }
-
-                // Update store state with new settings
-                set((state) => ({
-                    ...state,
-                    isBalanceHidden: settings.isBalanceHidden ?? state.isBalanceHidden,
-                    isAccountsBalanceHidden: settings.isAccountsBalanceHidden ?? state.isAccountsBalanceHidden,
-                    hiddenAccountTypes: settings.hiddenAccountTypes ?? state.hiddenAccountTypes,
-                    reportSortBy: settings.reportSortBy ?? state.reportSortBy,
-                    accountOrderMode: settings.accountOrderMode ?? state.accountOrderMode,
-                    accountTypeOrder: settings.accountTypeOrder ?? state.accountTypeOrder,
-                    showEventsInReport: settings.showEventsInReport ?? state.showEventsInReport,
-                    showLogsInReport: settings.showLogsInReport ?? state.showLogsInReport,
-                    showManualInReport: settings.showManualInReport ?? state.showManualInReport,
-                    showCategorySummaryInReport: settings.showCategorySummaryInReport ?? state.showCategorySummaryInReport,
-                    showBudgetAndLimitsInReport: settings.showBudgetAndLimitsInReport ?? state.showBudgetAndLimitsInReport,
-                    pdfIncludeCharts: settings.pdfIncludeCharts ?? state.pdfIncludeCharts,
-                    pdfIncludeAccountSummary: settings.pdfIncludeAccountSummary ?? state.pdfIncludeAccountSummary,
-                    pdfIncludeTransactions: settings.pdfIncludeTransactions ?? state.pdfIncludeTransactions,
-                    pdfIncludeEventSummary: settings.pdfIncludeEventSummary ?? state.pdfIncludeEventSummary,
-                    allowIndividualEventExport: settings.allowIndividualEventExport ?? state.allowIndividualEventExport,
-                    showInvestmentAccounts: settings.showInvestmentAccounts ?? state.showInvestmentAccounts,
-                    showAuditTrail: settings.showAuditTrail ?? state.showAuditTrail,
-                    incomeIncludedAccountTypes: settings.incomeIncludedAccountTypes ?? state.incomeIncludedAccountTypes,
-                    expenseIncludedAccountTypes: settings.expenseIncludedAccountTypes ?? state.expenseIncludedAccountTypes,
-                }));
+                restoreSettings(data.settings);
+                set({
+                    ...readSharedSettings(),
+                    isBalanceHidden: localStorage.getItem('finance-privacy-mode') !== 'false',
+                    isAccountsBalanceHidden: localStorage.getItem('finance-accounts-privacy-mode') === 'true',
+                });
             }
-
-            console.log('Data imported successfully');
         } catch (error) {
             console.error('Error importing data:', error);
             throw error; // let the caller show a failure instead of "restored successfully"
@@ -822,19 +734,11 @@ export const useFinanceStore = create<FinanceState>()((set, get) => ({
         mandatesChecked = true;
         const state = get();
         const today = new Date();
-        const currentDay = today.getDate();
-        const dateString = getLocalYYYYMMDD(today);
-        const currentMonthYear = dateString.substring(0, 7); // YYYY-MM
 
         // Run any mandate whose day has arrived this month (not only on the exact day),
         // so a mandate isn't silently missed when the app wasn't opened on that day.
         const dueDay = (m: Mandate) => clampDayToMonth(today.getFullYear(), today.getMonth(), m.dayOfMonth);
-        const mandatesToRun = state.mandates.filter(m =>
-            m.isEnabled &&
-            currentDay >= dueDay(m) &&
-            m.lastRunDate?.substring(0, 7) !== currentMonthYear &&
-            m.lastSkippedDate?.substring(0, 7) !== currentMonthYear
-        );
+        const mandatesToRun = state.mandates.filter((m) => isMandateDue(m, today));
 
         if (mandatesToRun.length === 0) return;
 
@@ -857,9 +761,19 @@ export const useFinanceStore = create<FinanceState>()((set, get) => ({
 
         const targetDateString = runDate ?? getNextMandateExecutionDateStr(mandate);
 
+        const paymentId = mandatePaymentId(mandate.id, targetDateString);
+        if (state.transactions.some((t) => t.id === paymentId)) {
+            // Already paid, e.g. by another device
+            if (!runDate) return fail('It has already been paid for that month.');
+            if (!mandate.lastRunDate || mandate.lastRunDate < targetDateString) {
+                get().updateMandate(mandate.id, { lastRunDate: targetDateString });
+            }
+            return ok();
+        }
+
         // Create transaction
         const transaction: Transaction = {
-            id: crypto.randomUUID(),
+            id: paymentId,
             accountId: mandate.sourceAccountId,
             toAccountId: mandate.destinationAccountId,
             amount: mandate.amount,
@@ -1000,72 +914,72 @@ export const useFinanceStore = create<FinanceState>()((set, get) => ({
     },
 
     setReportSortBy: (sortBy) => {
-        localStorage.setItem('finance-report-sort-by', sortBy);
+        saveSetting('finance-report-sort-by', sortBy);
         set({ reportSortBy: sortBy });
     },
 
     setShowEventsInReport: (show) => {
-        localStorage.setItem('finance-show-events-in-report', String(show));
+        saveSetting('finance-show-events-in-report', String(show));
         set({ showEventsInReport: show });
     },
 
     setShowLogsInReport: (show) => {
-        localStorage.setItem('finance-show-logs-in-report', String(show));
+        saveSetting('finance-show-logs-in-report', String(show));
         set({ showLogsInReport: show });
     },
 
     setShowManualInReport: (show) => {
-        localStorage.setItem('finance-show-manual-in-report', String(show));
+        saveSetting('finance-show-manual-in-report', String(show));
         set({ showManualInReport: show });
     },
 
     setShowCategorySummaryInReport: (show) => {
-        localStorage.setItem('finance-show-category-summary', String(show));
+        saveSetting('finance-show-category-summary', String(show));
         set({ showCategorySummaryInReport: show });
     },
 
     setShowBudgetAndLimitsInReport: (show) => {
-        localStorage.setItem('finance-show-budget-limits-in-report', String(show));
+        saveSetting('finance-show-budget-limits-in-report', String(show));
         set({ showBudgetAndLimitsInReport: show });
     },
 
     setPdfIncludeCharts: (show) => {
-        localStorage.setItem('finance-pdf-include-charts', String(show));
+        saveSetting('finance-pdf-include-charts', String(show));
         set({ pdfIncludeCharts: show });
     },
 
     setPdfIncludeAccountSummary: (show) => {
-        localStorage.setItem('finance-pdf-include-account-summary', String(show));
+        saveSetting('finance-pdf-include-account-summary', String(show));
         set({ pdfIncludeAccountSummary: show });
     },
 
     setPdfIncludeTransactions: (show) => {
-        localStorage.setItem('finance-pdf-include-transactions', String(show));
+        saveSetting('finance-pdf-include-transactions', String(show));
         set({ pdfIncludeTransactions: show });
     },
 
     setPdfIncludeEventSummary: (show) => {
-        localStorage.setItem('finance-pdf-include-event-summary', String(show));
+        saveSetting('finance-pdf-include-event-summary', String(show));
         set({ pdfIncludeEventSummary: show });
     },
 
     setAllowIndividualEventExport: (allow) => {
-        localStorage.setItem('finance-allow-individual-event-export', String(allow));
+        saveSetting('finance-allow-individual-event-export', String(allow));
         set({ allowIndividualEventExport: allow });
     },
 
     setAccountOrderMode: (mode) => {
-        localStorage.setItem('finance-account-order-mode', mode);
+        saveSetting('finance-account-order-mode', mode);
         set({ accountOrderMode: mode });
     },
 
     setAccountTypeOrder: (order) => {
-        localStorage.setItem('finance-account-type-order', JSON.stringify(order));
+        saveSetting('finance-account-type-order', JSON.stringify(order));
         set({ accountTypeOrder: order });
     },
 
     reorderAccountTypes: (newOrder) => {
-        localStorage.setItem('finance-account-type-order', JSON.stringify(newOrder));
+        saveSetting('finance-account-type-order', JSON.stringify(newOrder));
         set({ accountTypeOrder: newOrder });
     },
 }));

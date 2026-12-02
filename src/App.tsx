@@ -5,6 +5,7 @@ import { Dashboard } from './pages/Dashboard';
 import { MobileLayout } from './components/Layout/MobileLayout';
 
 import { useFinanceStore } from './store/useFinanceStore';
+import { keepUpToDate, whenUpToDate } from './lib/sync';
 import { useBackupScheduler } from './hooks/useBackupScheduler';
 
 import { useAutoReport } from './hooks/useAutoReport';
@@ -34,6 +35,7 @@ const TransactionSettings = lazy(() => import('./pages/TransactionSettings').the
 const AccountOrderSettings = lazy(() => import('./pages/AccountOrderSettings').then((m) => ({ default: m.AccountOrderSettings })));
 const About = lazy(() => import('./pages/About').then((m) => ({ default: m.About })));
 const UserGuide = lazy(() => import('./pages/UserGuide').then((m) => ({ default: m.UserGuide })));
+const SyncSettings = lazy(() => import('./pages/SyncSettings').then((m) => ({ default: m.SyncSettings })));
 const SecuritySettings = lazy(() => import('./pages/SecuritySettings').then((m) => ({ default: m.SecuritySettings })));
 
 function RootLayout() {
@@ -69,6 +71,7 @@ const router = createBrowserRouter([
           { path: '/settings/preferences', element: <AppPreferences /> },
           { path: '/settings/account-order', element: <AccountOrderSettings /> },
           { path: '/settings/transactions', element: <TransactionSettings /> },
+          { path: '/settings/sync', element: <SyncSettings /> },
           { path: '/settings/security', element: <SecuritySettings /> },
           { path: '/settings/audit-trail', element: <AuditTrail /> },
           { path: '/mandates', element: <Mandates /> },
@@ -102,10 +105,12 @@ function App() {
     // Initialize store from IndexedDB on app startup
     const init = async () => {
       await initialize();
-      await checkAndRunMandates();
+      whenUpToDate(() => { void checkAndRunMandates(); });
     };
     init();
   }, [initialize, checkAndRunMandates]);
+
+  useEffect(() => keepUpToDate(), []);
 
   return <RouterProvider router={router} />;
 }

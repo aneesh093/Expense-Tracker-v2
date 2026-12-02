@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useFinanceStore } from '../store/useFinanceStore';
 import { useShallow } from 'zustand/react/shallow';
@@ -20,10 +20,13 @@ export function PlanForm() {
     const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
     const [isEditing, setIsEditing] = useState(false);
 
+    const loadedIdRef = useRef<string | null>(null);
     useEffect(() => {
-        if (id) {
+        // Load once: live database updates must not overwrite what's being typed
+        if (id && loadedIdRef.current !== id) {
             const plan = eventPlans.find(p => p.id === id);
             if (plan) {
+                loadedIdRef.current = id;
                 setAmount(plan.amount.toString());
                 setDescription(plan.description);
                 setSelectedEventId(plan.eventId);

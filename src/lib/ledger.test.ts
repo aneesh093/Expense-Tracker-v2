@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { applyTransaction, validateTransaction, changedAccounts, round2 } from './ledger';
+import { applyTransaction, validateTransaction, changedAccounts, round2, deriveAccounts, withOpening } from './ledger';
 import type { Account, Transaction } from '../types';
 
 const acc = (id: string, type: Account['type'], balance: number, extra: Partial<Account> = {}): Account => ({
@@ -128,5 +128,39 @@ describe('validateTransaction', () => {
         const reverted = applyTransaction(after, old, -1); // back to 1000
         expect(validateTransaction(after, { ...old, amount: 950 }, old).ok).toBe(false);
         expect(validateTransaction(reverted, { ...old, amount: 950 }, old).ok).toBe(true);
+    });
+});
+
+describe('calculated balances', () => {
+    const sav = acc('sav', 'savings', 1000, { sections: [{ id: 's1', name: 'Rent', amount: 300 }] });
+    const loan = acc('loan', 'loan', 5000);
+    const past = [
+        tx({ type: 'expense', accountId: 'sav', amount: 200, sectionId: 's1' }),
+        tx({ type: 'transfer', accountId: 'sav', toAccountId: 'loan', amount: 100 }),
+        tx({ type: 'expense', accountId: 'sav', amount: 999, excludeFromBalance: true }),
+    ];
+    const converted = [sav, loan].map((a) => withOpening(a, past));
+
+    it('converting an account keeps the balance and sections it shows today', () => {
+        const now = deriveAccounts(converted, past);
+        expect(now.map((a) => a.balance)).toEqual([1000, 5000]);
+        expect(now[0].sections![0].amount).toBe(300);
+        expect(converted[0].openingBalance).toBe(1300);
+    });
+
+    it('matches the step-by-step ledger for adds, edits and deletes', () => {
+        const extra = tx({ type: 'transfer', accountId: 'sav', toAccountId: 'loan', amount: 12.34, sectionId: 's1' });
+        expect(deriveAccounts(converted, [...past, extra])).toEqual(applyTransaction(converted, extra, 1));
+        expect(deriveAccounts(converted, past.slice(1))).toEqual(applyTransaction(converted, past[0], -1));
+    });
+
+    it('merges entries from two offline devices without losing either', () => {
+        const a = tx({ type: 'expense', accountId: 'sav', amount: 100 });
+        const b = tx({ type: 'expense', accountId: 'sav', amount: 50 });
+        expect(deriveAccounts(converted, [...past, a, b])[0].balance).toBe(850);
+    });
+
+    it('leaves accounts that are not converted yet as they are', () => {
+        expect(deriveAccounts([sav], past)).toEqual([sav]);
     });
 });

@@ -2,7 +2,7 @@ import { useNavigate } from 'react-router-dom';
 import {
     ArrowLeft, Layers, ChevronRight, Clock, PieChart,
     Settings2, Info, BookOpen, Shield,
-    HardDrive, ListTree, ArrowUpDown, type LucideIcon
+    HardDrive, Cloud, ListTree, ArrowUpDown, type LucideIcon
 } from 'lucide-react';
 import { useFinanceStore } from '../store/useFinanceStore';
 import { useShallow } from 'zustand/react/shallow';
@@ -141,6 +141,14 @@ export function Settings() {
                         path="/settings/security"
                         iconBg="bg-indigo-50"
                         iconColor="text-indigo-600"
+                    />
+                    <SettingItem
+                        icon={Cloud}
+                        title="Sync between devices"
+                        description="Use the same data on all your devices"
+                        path="/settings/sync"
+                        iconBg="bg-sky-50"
+                        iconColor="text-sky-600"
                     />
                     <SettingItem
                         icon={HardDrive}

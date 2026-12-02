@@ -107,3 +107,59 @@ export function validateTransaction(accounts: Account[], t: Transaction, previou
 /** IDs of accounts whose object changed between two account lists (for persisting only what changed). */
 export const changedAccounts = (before: Account[], after: Account[]): Account[] =>
     after.filter((acc, i) => acc !== before[i]);
+
+// ---------------------------------------------------------------------------
+// Balances are CALCULATED: opening balance + every transaction's effect.
+// Nothing has to overwrite a shared balance, so two devices adding, editing, deleting or
+// running the same mandate always end up with the same, correct figure.
+// ---------------------------------------------------------------------------
+
+type Effect = { balance: number; sections: Record<string, number> };
+
+function ledgerEffects(accounts: Account[], transactions: Transaction[]): Map<string, Effect> {
+    const byId = new Map(accounts.map((a) => [a.id, a]));
+    const effects = new Map<string, Effect>(accounts.map((a) => [a.id, { balance: 0, sections: {} }]));
+    const apply = (id: string | undefined, sectionId: string | undefined, delta: (a: Account) => number) => {
+        const account = id ? byId.get(id) : undefined;
+        if (!account) return;
+        const effect = effects.get(account.id)!;
+        const d = delta(account);
+        effect.balance += d;
+        if (sectionId) effect.sections[sectionId] = (effect.sections[sectionId] ?? 0) + d;
+    };
+    for (const t of transactions) {
+        if (t.excludeFromBalance) continue;
+        apply(t.accountId, t.sectionId, (a) => sourceDelta(a, t));
+        if (t.type === 'transfer') apply(t.toAccountId, t.toSectionId, (a) => destinationDelta(a, t));
+    }
+    return effects;
+}
+
+/** Fill in each account's balance and section amounts. Accounts not converted yet keep their stored balance. */
+export function deriveAccounts(accounts: Account[], transactions: Transaction[]): Account[] {
+    const effects = ledgerEffects(accounts, transactions);
+    return accounts.map((a) => {
+        if (a.openingBalance === undefined) return a;
+        const effect = effects.get(a.id)!;
+        return {
+            ...a,
+            balance: round2(a.openingBalance + effect.balance),
+            sections: a.sections?.map((s) => ({
+                ...s,
+                amount: round2((a.openingSections?.[s.id] ?? 0) + (effect.sections[s.id] ?? 0)),
+            })),
+        };
+    });
+}
+
+/** Work out the opening figures that make the account's CURRENT balance and sections come out right. */
+export function withOpening(account: Account, transactions: Transaction[]): Account {
+    const effect = ledgerEffects([account], transactions).get(account.id)!;
+    return {
+        ...account,
+        openingBalance: round2((Number(account.balance) || 0) - effect.balance),
+        openingSections: Object.fromEntries(
+            (account.sections ?? []).map((s) => [s.id, round2((Number(s.amount) || 0) - (effect.sections[s.id] ?? 0))])
+        ),
+    };
+}

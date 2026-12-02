@@ -22,12 +22,13 @@ export function SortableCategoryItem({ category, deleteCategory, updateCategory 
     const [editDefaultNote, setEditDefaultNote] = useState(category.defaultNote || '');
 
     useEffect(() => {
+        if (isEditing) return; // a live update must not overwrite what's being typed
         setEditName(category.name);
         setEditColor(category.color);
         setEditLimit(category.limit?.toString() || '');
         setEditCCLimit(category.ccLimit?.toString() || '');
         setEditDefaultNote(category.defaultNote || '');
-    }, [category]);
+    }, [category, isEditing]);
 
     const {
         attributes,

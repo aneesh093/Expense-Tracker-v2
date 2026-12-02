@@ -1,15 +1,13 @@
 import { useNavigate } from 'react-router-dom';
 import { useFinanceStore } from '../store/useFinanceStore';
-import { useShallow } from 'zustand/react/shallow';
 import { ArrowLeft, Download, Upload, Clock, Loader2 } from 'lucide-react';
 import { useState } from 'react';
-import { exportDB, importInto } from 'dexie-export-import';
-import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
-import { db } from '../lib/db';
+import { isSignedIn } from '../lib/sync';
+import { downloadBackup, readBackup, type BackupContents } from '../lib/backup';
 
 export function BackupConfiguration() {
     const navigate = useNavigate();
-    const { importData, initialize } = useFinanceStore(useShallow((s) => ({ importData: s.importData, initialize: s.initialize })));
+    const importData = useFinanceStore((s) => s.importData);
 
     const [isAutoBackupEnabled, setIsAutoBackupEnabled] = useState(
         localStorage.getItem('auto-backup-enabled') !== 'false'
@@ -19,48 +17,7 @@ export function BackupConfiguration() {
     const handleExportBackup = async () => {
         try {
             setIsOperating(true);
-            const settings = {
-                isBalanceHidden: localStorage.getItem('finance-privacy-mode') !== 'false',
-                isAccountsBalanceHidden: localStorage.getItem('finance-accounts-privacy-mode') === 'true',
-                hiddenAccountTypes: JSON.parse(localStorage.getItem('finance-hidden-account-types') || '["credit","land","insurance"]'),
-                reportSortBy: localStorage.getItem('finance-report-sort-by') || 'date',
-                accountOrderMode: localStorage.getItem('finance-account-order-mode') || 'custom',
-                accountTypeOrder: JSON.parse(localStorage.getItem('finance-account-type-order') || '["savings","credit","cash","fixed-deposit","online-wallet","loan","stock","mutual-fund","land","insurance","other"]'),
-                showEventsInReport: localStorage.getItem('finance-show-events-in-report') !== 'false',
-                showLogsInReport: localStorage.getItem('finance-show-logs-in-report') !== 'false',
-                showManualInReport: localStorage.getItem('finance-show-manual-in-report') !== 'false',
-                pdfIncludeCharts: localStorage.getItem('finance-pdf-include-charts') !== 'false',
-                pdfIncludeAccountSummary: localStorage.getItem('finance-pdf-include-account-summary') !== 'false',
-                pdfIncludeTransactions: localStorage.getItem('finance-pdf-include-transactions') !== 'false',
-                pdfIncludeEventSummary: localStorage.getItem('finance-pdf-include-event-summary') !== 'false',
-                autoBackupEnabled: localStorage.getItem('auto-backup-enabled') !== 'false',
-                showInvestmentAccounts: localStorage.getItem('finance-show-investment-accounts') !== 'false',
-            };
-
-            // 1. Export indexeddb directly to Blob
-            const dbBlob = await exportDB(db, { prettyJson: false });
-            const dbBuffer = await dbBlob.arrayBuffer();
-
-            // 2. Prepare Settings
-            const settingsStr = JSON.stringify(settings);
-            const settingsBuffer = strToU8(settingsStr);
-
-            // 3. Zip them together saving memory using fflate
-            const zipped = zipSync({
-                'database.json': new Uint8Array(dbBuffer),
-                'settings.json': settingsBuffer
-            });
-
-            // 4. Download compressed blob
-            const blob = new Blob([zipped as unknown as BlobPart], { type: 'application/zip' });
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = `finance_backup_${new Date().toISOString().split('T')[0]}.zip`;
-            document.body.appendChild(a);
-            a.click();
-            document.body.removeChild(a);
-            URL.revokeObjectURL(url);
+            await downloadBackup();
         } catch (error) {
             console.error('Export failed:', error);
             alert('Failed to export backup. Please try again.');
@@ -70,75 +27,58 @@ export function BackupConfiguration() {
     };
 
     const handleImportBackup = async (event: React.ChangeEvent<HTMLInputElement>) => {
-        const file = event.target.files?.[0];
+        const input = event.target;
+        const file = input.files?.[0];
         if (!file) return;
 
         try {
             setIsOperating(true);
-            const fileBuffer = await file.arrayBuffer();
 
-            // Check if it's a ZIP file (starts with PK)
-            const arr = new Uint8Array(fileBuffer);
-            const isZip = arr.length > 2 && arr[0] === 0x50 && arr[1] === 0x4B;
+            // 1. Read the whole file first; the app's data isn't touched yet
+            let data: BackupContents;
+            try {
+                data = await readBackup(file);
+            } catch (error) {
+                console.error('Reading backup failed:', error);
+                alert("This file couldn't be read as a backup. Nothing was changed.");
+                return;
+            }
+            if (!Array.isArray(data.accounts) || !Array.isArray(data.transactions) || !Array.isArray(data.categories)) {
+                alert('This is not a backup of this app. Nothing was changed.');
+                return;
+            }
 
-            if (isZip) {
-                const unzipped = unzipSync(arr);
-                if (!unzipped['database.json']) {
-                    alert('Invalid backup file format. Database missing.');
+            // 2. Say exactly what will be replaced
+            const { accounts, transactions } = useFinanceStore.getState();
+            const proceed = window.confirm(
+                `Replace everything in the app?\n\n` +
+                `Now: ${accounts.length} accounts, ${transactions.length} transactions\n` +
+                `Backup: ${data.accounts.length} accounts, ${data.transactions.length} transactions\n\n` +
+                (isSignedIn() ? `⚠️ Sync is on: this replaces the data on ALL your devices.\n\n` : '') +
+                `Anything added since this backup will be gone. A backup of your current data is downloaded first.`
+            );
+            if (!proceed) return;
+
+            // 3. Safety copy of what's about to be replaced
+            if (accounts.length || transactions.length) {
+                try {
+                    await downloadBackup('finance_before_restore');
+                } catch (error) {
+                    console.error('Safety backup failed:', error);
+                    alert("Your current data couldn't be backed up, so the restore was stopped. Nothing was changed.");
                     return;
                 }
-
-                if (window.confirm('This will overwrite all your current data. Are you sure?')) {
-                    // Restore settings if present
-                    if (unzipped['settings.json']) {
-                        const settingsStr = strFromU8(unzipped['settings.json']);
-                        const settings = JSON.parse(settingsStr);
-                        if (settings.isBalanceHidden !== undefined) localStorage.setItem('finance-privacy-mode', settings.isBalanceHidden.toString());
-                        if (settings.isAccountsBalanceHidden !== undefined) localStorage.setItem('finance-accounts-privacy-mode', settings.isAccountsBalanceHidden.toString());
-                        if (settings.hiddenAccountTypes !== undefined) localStorage.setItem('finance-hidden-account-types', JSON.stringify(settings.hiddenAccountTypes));
-                        if (settings.reportSortBy !== undefined) localStorage.setItem('finance-report-sort-by', settings.reportSortBy);
-                        if (settings.accountOrderMode !== undefined) localStorage.setItem('finance-account-order-mode', settings.accountOrderMode);
-                        if (settings.accountTypeOrder !== undefined) localStorage.setItem('finance-account-type-order', JSON.stringify(settings.accountTypeOrder));
-                        if (settings.showEventsInReport !== undefined) localStorage.setItem('finance-show-events-in-report', String(settings.showEventsInReport));
-                        if (settings.showLogsInReport !== undefined) localStorage.setItem('finance-show-logs-in-report', String(settings.showLogsInReport));
-                        if (settings.showManualInReport !== undefined) localStorage.setItem('finance-show-manual-in-report', String(settings.showManualInReport));
-                        if (settings.pdfIncludeCharts !== undefined) localStorage.setItem('finance-pdf-include-charts', String(settings.pdfIncludeCharts));
-                        if (settings.pdfIncludeAccountSummary !== undefined) localStorage.setItem('finance-pdf-include-account-summary', String(settings.pdfIncludeAccountSummary));
-                        if (settings.pdfIncludeTransactions !== undefined) localStorage.setItem('finance-pdf-include-transactions', String(settings.pdfIncludeTransactions));
-                        if (settings.pdfIncludeEventSummary !== undefined) localStorage.setItem('finance-pdf-include-event-summary', String(settings.pdfIncludeEventSummary));
-                        if (settings.autoBackupEnabled !== undefined) localStorage.setItem('auto-backup-enabled', String(settings.autoBackupEnabled));
-                        if (settings.showInvestmentAccounts !== undefined) localStorage.setItem('finance-show-investment-accounts', String(settings.showInvestmentAccounts));
-                    }
-
-                    // Import Database
-                    const dbBlob = new Blob([unzipped['database.json'] as unknown as BlobPart], { type: 'application/json' });
-                    await importInto(db, dbBlob, { clearTablesBeforeImport: true });
-
-                    // Refresh application state
-                    await initialize();
-                    alert('Data restored successfully!');
-                }
-            } else {
-                // Fallback to old JSON format import
-                const textDecoder = new TextDecoder();
-                const content = textDecoder.decode(fileBuffer);
-                const data = JSON.parse(content);
-
-                if (data.accounts && data.transactions && data.categories) {
-                    if (window.confirm('This will overwrite your current data. Are you sure?')) {
-                        await importData(data);
-                        alert('Data restored successfully!');
-                    }
-                } else {
-                    alert('Invalid backup file format');
-                }
             }
+
+            // 4. Replace it all in one step: either everything is restored or nothing changes
+            await importData(data as unknown as Parameters<typeof importData>[0]);
+            alert('Data restored successfully!');
         } catch (error) {
             console.error('Import failed:', error);
-            alert('Error parsing backup file. It might be corrupt or an unsupported format.');
+            alert('The restore failed, so your existing data was kept.');
         } finally {
             setIsOperating(false);
-            event.target.value = ''; // Reset input
+            input.value = ''; // Reset input
         }
     };
 

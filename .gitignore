@@ -26,3 +26,8 @@ dist-ssr
 # Vite PWA dev service worker output
 dev-dist
 .vite
+
+# Dexie Cloud credentials (never commit)
+dexie-cloud.json
+dexie-cloud.key
+*.key

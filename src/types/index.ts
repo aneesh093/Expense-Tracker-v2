@@ -36,7 +36,9 @@ export interface Account {
     id: string;
     name: string;
     type: AccountType;
-    balance: number;
+    balance: number; // calculated from openingBalance + transactions (see lib/ledger.ts)
+    openingBalance?: number;
+    openingSections?: Record<string, number>; // by section id
     color: string;
     // Specific fields
     currentAmount?: number;
