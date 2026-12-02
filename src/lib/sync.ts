@@ -33,3 +33,23 @@ export async function clearLocalData(): Promise<() => Promise<void>> {
         await db.transaction('rw', tables, () => Promise.all(tables.map((t, i) => t.bulkPut(snapshot[i]))));
     };
 }
+
+/**
+ * Safety net for live updates. Changes normally arrive over a live connection, but in testing a device
+ * missed one while both devices were reconnecting, and only noticed at the next change. So also ask
+ * for the latest when back online, when returning to the app, and every minute while it's visible.
+ */
+export function keepUpToDate(): () => void {
+    const pull = () => {
+        if (!isSignedIn() || document.visibilityState !== 'visible' || !navigator.onLine) return;
+        db.cloud.sync({ purpose: 'pull', wait: false }).catch((error) => console.warn('Sync check failed:', error));
+    };
+    const timer = setInterval(pull, 60_000);
+    window.addEventListener('online', pull);
+    document.addEventListener('visibilitychange', pull);
+    return () => {
+        clearInterval(timer);
+        window.removeEventListener('online', pull);
+        document.removeEventListener('visibilitychange', pull);
+    };
+}

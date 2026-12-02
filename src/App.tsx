@@ -5,7 +5,7 @@ import { Dashboard } from './pages/Dashboard';
 import { MobileLayout } from './components/Layout/MobileLayout';
 
 import { useFinanceStore } from './store/useFinanceStore';
-import { whenUpToDate } from './lib/sync';
+import { keepUpToDate, whenUpToDate } from './lib/sync';
 import { useBackupScheduler } from './hooks/useBackupScheduler';
 
 import { useAutoReport } from './hooks/useAutoReport';
@@ -109,6 +109,8 @@ function App() {
     };
     init();
   }, [initialize, checkAndRunMandates]);
+
+  useEffect(() => keepUpToDate(), []);
 
   return <RouterProvider router={router} />;
 }
