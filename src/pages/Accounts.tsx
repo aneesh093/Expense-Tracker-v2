@@ -4,6 +4,7 @@ import { SortableAccountItem } from '../components/SortableAccountItem';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useFinanceStore } from '../store/useFinanceStore';
 import { useShallow } from 'zustand/react/shallow';
+import { isAccountTypeHidden } from '../lib/accountTypes';
 import { useState, useEffect } from 'react';
 import React from 'react';
 import { cn, generateId } from '../lib/utils';
@@ -25,13 +26,13 @@ export function Accounts() {
         toggleAccountsBalanceHidden,
         reorderList,
         toggleAccountTypeVisibility,
-        isAccountTypeHidden,
+        hiddenAccountTypes,
         showInvestmentAccounts,
         getCreditCardStats,
         accountOrderMode,
         setAccountOrderMode,
         accountTypeOrder
-    } = useFinanceStore(useShallow((s) => ({ accounts: s.accounts, transactions: s.transactions, addAccount: s.addAccount, updateAccount: s.updateAccount, deleteAccount: s.deleteAccount, isAccountsBalanceHidden: s.isAccountsBalanceHidden, toggleAccountsBalanceHidden: s.toggleAccountsBalanceHidden, reorderList: s.reorderList, toggleAccountTypeVisibility: s.toggleAccountTypeVisibility, isAccountTypeHidden: s.isAccountTypeHidden, showInvestmentAccounts: s.showInvestmentAccounts, getCreditCardStats: s.getCreditCardStats, accountOrderMode: s.accountOrderMode, setAccountOrderMode: s.setAccountOrderMode, accountTypeOrder: s.accountTypeOrder })));
+    } = useFinanceStore(useShallow((s) => ({ accounts: s.accounts, transactions: s.transactions, addAccount: s.addAccount, updateAccount: s.updateAccount, deleteAccount: s.deleteAccount, isAccountsBalanceHidden: s.isAccountsBalanceHidden, toggleAccountsBalanceHidden: s.toggleAccountsBalanceHidden, reorderList: s.reorderList, toggleAccountTypeVisibility: s.toggleAccountTypeVisibility, hiddenAccountTypes: s.hiddenAccountTypes, showInvestmentAccounts: s.showInvestmentAccounts, getCreditCardStats: s.getCreditCardStats, accountOrderMode: s.accountOrderMode, setAccountOrderMode: s.setAccountOrderMode, accountTypeOrder: s.accountTypeOrder })));
     const [isAdding, setIsAdding] = useState(false);
     const [editingId, setEditingId] = useState<string | null>(null);
     const [accountToDelete, setAccountToDelete] = useState<Account | null>(null);
@@ -988,7 +989,7 @@ export function Accounts() {
                                     .reduce((sum, acc) => sum + acc.balance, 0);
                                 // Determine the group for this account type based on activeTab
                                 const group = activeTab === 'investments' ? 'investment' : 'banking';
-                                const isHidden = isAccountTypeHidden(type as AccountType, group);
+                                const isHidden = isAccountTypeHidden(hiddenAccountTypes, type as AccountType, group);
 
                                 return (
                                     <div key={type}>
