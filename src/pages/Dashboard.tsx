@@ -3,6 +3,8 @@ import { useMemo, useState } from 'react';
 import { useFinanceStore } from '../store/useFinanceStore';
 import { useShallow } from 'zustand/react/shallow';
 import { isAccountTypeHidden } from '../lib/accountTypes';
+import { spendByDay } from '../lib/spending';
+import { getLocalYYYYMMDD } from '../lib/mandateDates';
 import {
     format,
     startOfMonth,
@@ -84,6 +86,8 @@ export function Dashboard() {
         }, 0);
     }, [accounts, transactions, hiddenAccountTypes, getCreditCardStats]);
 
+    const dailySpend = useMemo(() => spendByDay(transactions, accounts), [transactions, accounts]);
+
     // Week Spend Data
     const weekSpendData = useMemo(() => {
         const now = new Date();
@@ -94,21 +98,9 @@ export function Dashboard() {
             targetWeekStart = addWeeks(targetWeekStart, weekOffset);
         }
 
-        const relevantAccountTypes = new Set(['savings', 'cash', 'credit', 'online-wallet', 'other', 'loan']);
-
         const days = Array.from({ length: 7 }).map((_, i) => {
             const date = addDays(targetWeekStart, i);
-            const spend = transactions
-                .filter(t => {
-                    if ((t.type !== 'expense' && t.type !== 'income') || t.excludeFromBalance) return false;
-                    if (!isSameDay(new Date(t.date), date)) return false;
-
-                    const account = accounts.find(a => a.id === t.accountId);
-                    return account && relevantAccountTypes.has(account.type) && account.includeInNetWorth !== false;
-                })
-                .reduce((sum, t) => {
-                    return sum + (t.type === 'expense' ? t.amount : -t.amount);
-                }, 0);
+            const spend = dailySpend.get(getLocalYYYYMMDD(date)) ?? 0;
 
             return {
                 date,
@@ -137,7 +129,7 @@ export function Dashboard() {
                 isLeast: !isFuture && hasSpendVariation && d.spend === minSpend
             };
         });
-    }, [transactions, accounts, weekOffset]);
+    }, [dailySpend, weekOffset]);
 
     // Month Spend Data (calculates most and least spent days in the selected month)
     const monthSpendData = useMemo(() => {
@@ -147,18 +139,8 @@ export function Dashboard() {
         const targetMonthEnd = endOfMonth(dashboardMonthDate);
         const allDays = eachDayOfInterval({ start: targetMonthStart, end: targetMonthEnd });
 
-        const relevantAccountTypes = new Set(['savings', 'cash', 'credit', 'online-wallet', 'other', 'loan']);
-
         const days = allDays.map(date => {
-            const spend = transactions
-                .filter(t => {
-                    if ((t.type !== 'expense' && t.type !== 'income') || t.excludeFromBalance) return false;
-                    if (!isSameDay(new Date(t.date), date)) return false;
-
-                    const account = accounts.find(a => a.id === t.accountId);
-                    return account && relevantAccountTypes.has(account.type) && account.includeInNetWorth !== false;
-                })
-                .reduce((sum, t) => sum + (t.type === 'expense' ? t.amount : -t.amount), 0);
+            const spend = dailySpend.get(getLocalYYYYMMDD(date)) ?? 0;
 
             return {
                 date,
@@ -207,7 +189,7 @@ export function Dashboard() {
             maxSpend: hasSpendVariation ? maxSpend : 0,
             minSpend: hasSpendVariation ? minSpend : 0
         };
-    }, [transactions, accounts, dashboardMonthDate]);
+    }, [dailySpend, dashboardMonthDate]);
 
     // Recent Transactions
     const filteredTransactions = useMemo(() => {
