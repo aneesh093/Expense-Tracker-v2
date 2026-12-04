@@ -3,25 +3,37 @@ import { useFinanceStore } from '../../store/useFinanceStore';
 import { useShallow } from 'zustand/react/shallow';
 import { Fingerprint, Delete, Lock } from 'lucide-react';
 import { cn } from '../../lib/utils';
+import { lockoutRemaining } from '../../lib/security';
 
 export function LockScreen() {
-    const { unlockApp, useBiometrics, passcode } = useFinanceStore(useShallow((s) => ({ unlockApp: s.unlockApp, useBiometrics: s.useBiometrics, passcode: s.passcode })));
+    const { unlockApp, unlockWithBiometrics, useBiometrics } = useFinanceStore(useShallow((s) => ({
+        unlockApp: s.unlockApp, unlockWithBiometrics: s.unlockWithBiometrics, useBiometrics: s.useBiometrics,
+    })));
     const [input, setInput] = useState('');
     const [error, setError] = useState(false);
+    const [checking, setChecking] = useState(false);
+    const [waitSeconds, setWaitSeconds] = useState(() => Math.ceil(lockoutRemaining() / 1000));
 
-    const handleNumber = (num: string) => {
-        if (input.length < 4) {
-            setError(false);
-            const newInput = input + num;
-            setInput(newInput);
+    // Count down while too many wrong attempts have been made
+    useEffect(() => {
+        if (waitSeconds <= 0) return;
+        const t = setTimeout(() => setWaitSeconds(Math.ceil(lockoutRemaining() / 1000)), 1000);
+        return () => clearTimeout(t);
+    }, [waitSeconds]);
 
-            if (newInput.length === 4) {
-                const success = unlockApp(newInput);
-                if (!success) {
-                    setError(true);
-                    setTimeout(() => setInput(''), 500);
-                }
-            }
+    const handleNumber = async (num: string) => {
+        if (checking || waitSeconds > 0 || input.length >= 4) return;
+        setError(false);
+        const newInput = input + num;
+        setInput(newInput);
+        if (newInput.length < 4) return;
+        setChecking(true);
+        const success = await unlockApp(newInput);
+        setChecking(false);
+        if (!success) {
+            setError(true);
+            setWaitSeconds(Math.ceil(lockoutRemaining() / 1000));
+            setTimeout(() => setInput(''), 500);
         }
     };
 
@@ -32,38 +44,16 @@ export function LockScreen() {
 
     const triggerBiometrics = useCallback(async () => {
         if (!useBiometrics) return;
-
         try {
-            // Simple check to trigger system biometric prompt
-            // Note: This is a "proof of presence" approach for local-only web apps
-            if (window.PublicKeyCredential) {
-                // We're not actually verifying a signature here, just using the prompt
-                // In a real production app with a backend, we'd use a real challenge
-                const challenge = new Uint8Array(32);
-                window.crypto.getRandomValues(challenge);
-
-                await navigator.credentials.get({
-                    publicKey: {
-                        challenge,
-                        timeout: 60000,
-                        userVerification: 'required',
-                        allowCredentials: [] // This will trigger a generic platform prompt on most devices
-                    }
-                });
-
-                // If the promise resolves, user is authenticated
-                if (passcode) unlockApp(passcode);
-            }
+            await unlockWithBiometrics(); // the phone checks fingerprint / face; on failure the passcode still works
         } catch (err) {
-            console.error('Biometric authentication failed:', err);
+            console.warn('Biometric unlock not completed:', err);
         }
-    }, [useBiometrics, passcode, unlockApp]);
+    }, [useBiometrics, unlockWithBiometrics]);
 
     useEffect(() => {
-        if (useBiometrics) {
-            triggerBiometrics();
-        }
-    }, [useBiometrics, triggerBiometrics]);
+        triggerBiometrics();
+    }, [triggerBiometrics]);
 
     return (
         <div className="fixed inset-0 z-[9999] bg-gradient-to-br from-blue-600 to-blue-900 flex flex-col items-center justify-center p-6 text-white min-h-screen">
@@ -72,7 +62,9 @@ export function LockScreen() {
                     <Lock className="text-white" size={40} />
                 </div>
                 <h1 className="text-2xl font-bold mb-2">Finance Tracker</h1>
-                <p className="text-blue-200 text-sm">Enter Passcode to Unlock</p>
+                <p className={cn('text-sm', waitSeconds > 0 ? 'text-amber-200' : 'text-blue-200')}>
+                    {waitSeconds > 0 ? `Too many wrong tries. Try again in ${waitSeconds}s` : checking ? 'Checking…' : 'Enter Passcode to Unlock'}
+                </p>
             </div>
 
             <div className="flex gap-4 mb-12">

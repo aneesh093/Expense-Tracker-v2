@@ -3,15 +3,15 @@ import { useFinanceStore } from '../store/useFinanceStore';
 import { ArrowLeft, Download, Upload, Clock, Loader2 } from 'lucide-react';
 import { useState } from 'react';
 import { isSignedIn } from '../lib/sync';
+import { getBackupFrequency, setBackupFrequency, getLastBackup, type BackupFrequency } from '../lib/backupSchedule';
 import { downloadBackup, readBackup, type BackupContents } from '../lib/backup';
 
 export function BackupConfiguration() {
     const navigate = useNavigate();
     const importData = useFinanceStore((s) => s.importData);
 
-    const [isAutoBackupEnabled, setIsAutoBackupEnabled] = useState(
-        localStorage.getItem('auto-backup-enabled') !== 'false'
-    );
+    const [frequency, setFrequency] = useState<BackupFrequency>(getBackupFrequency);
+    const lastBackup = getLastBackup();
     const [isOperating, setIsOperating] = useState(false);
 
     const handleExportBackup = async () => {
@@ -100,45 +100,31 @@ export function BackupConfiguration() {
                 <section>
                     <h2 className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-3 px-1">Auto Backup</h2>
                     <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
-                        <div className="p-4">
-                            <div className="flex items-center justify-between">
-                                <div className="flex items-center space-x-3">
-                                    <div className="w-10 h-10 rounded-full bg-blue-50 flex items-center justify-center text-blue-600">
-                                        <Clock size={20} />
-                                    </div>
-                                    <div>
-                                        <h3 className="text-sm font-semibold text-gray-800">Daily Backup</h3>
-                                        <p className="text-[10px] text-gray-500">Automatic backup at 9:00 PM IST</p>
-                                        {(() => {
-                                            const lastBackup = localStorage.getItem('last-auto-backup');
-                                            if (lastBackup) {
-                                                return (
-                                                    <p className="text-[11px] text-gray-400 mt-2 font-medium">
-                                                        Last backup: {lastBackup}
-                                                    </p>
-                                                );
-                                            }
-                                            return (
-                                                <p className="text-[11px] text-gray-400 mt-2 font-medium">
-                                                    No backups yet
-                                                </p>
-                                            );
-                                        })()}
-                                    </div>
+                        <div className="p-4 space-y-3">
+                            <div className="flex items-center space-x-3">
+                                <div className="w-10 h-10 rounded-full bg-blue-50 flex items-center justify-center text-blue-600 shrink-0">
+                                    <Clock size={20} />
                                 </div>
-                                <label className="relative inline-flex items-center cursor-pointer flex-shrink-0 scale-110">
-                                    <input
-                                        type="checkbox"
-                                        className="sr-only peer"
-                                        checked={isAutoBackupEnabled}
-                                        onChange={(e) => {
-                                            const enabled = e.target.checked;
-                                            setIsAutoBackupEnabled(enabled);
-                                            localStorage.setItem('auto-backup-enabled', enabled.toString());
-                                        }}
-                                    />
-                                    <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-600"></div>
-                                </label>
+                                <div>
+                                    <h3 className="text-sm font-semibold text-gray-800">Automatic backup file</h3>
+                                    <p className="text-[11px] text-gray-500">Downloads a backup file from 9 PM when one is due, while the app is open.</p>
+                                    <p className="text-[11px] text-gray-400 mt-1 font-medium">
+                                        {lastBackup ? `Last backup: ${lastBackup.toDateString()}` : 'No backups yet'}
+                                    </p>
+                                </div>
+                            </div>
+                            <div className="grid grid-cols-3 gap-1 bg-gray-100 p-1 rounded-xl" role="radiogroup" aria-label="How often">
+                                {(['off', 'weekly', 'daily'] as const).map((f) => (
+                                    <button
+                                        key={f}
+                                        role="radio"
+                                        aria-checked={frequency === f}
+                                        onClick={() => { setFrequency(f); setBackupFrequency(f); }}
+                                        className={`py-2 text-xs font-bold rounded-lg capitalize ${frequency === f ? 'bg-white text-blue-600 shadow-sm' : 'text-gray-500'}`}
+                                    >
+                                        {f}
+                                    </button>
+                                ))}
                             </div>
                         </div>
                     </div>

@@ -4,6 +4,7 @@ import { useFinanceStore } from '../store/useFinanceStore';
 import { useShallow } from 'zustand/react/shallow';
 import { Shield, Lock, Fingerprint, ChevronLeft, Check, AlertCircle, Eye, EyeOff } from 'lucide-react';
 import { cn } from '../lib/utils';
+import { AUTO_LOCK_CHOICES, getAutoLockMinutes, setAutoLockMinutes, biometricsSupported } from '../lib/security';
 
 const PasscodeInput = ({ value, onChange, label, showPasscode }: { value: string, onChange: (val: string) => void, label: string, showPasscode: boolean }) => (
     <div className="w-full">
@@ -42,7 +43,21 @@ const PasscodeInput = ({ value, onChange, label, showPasscode }: { value: string
 
 export function SecuritySettings() {
     const navigate = useNavigate();
-    const { passcode, useBiometrics, setPasscode, setUseBiometrics } = useFinanceStore(useShallow((s) => ({ passcode: s.passcode, useBiometrics: s.useBiometrics, setPasscode: s.setPasscode, setUseBiometrics: s.setUseBiometrics })));
+    const { hasPasscode: passcode, useBiometrics, setPasscode, setUseBiometrics } = useFinanceStore(useShallow((s) => ({ hasPasscode: s.hasPasscode, useBiometrics: s.useBiometrics, setPasscode: s.setPasscode, setUseBiometrics: s.setUseBiometrics })));
+    const [autoLock, setAutoLock] = useState(getAutoLockMinutes);
+    const [bioBusy, setBioBusy] = useState(false);
+
+    const toggleBiometrics = async () => {
+        setBioBusy(true);
+        try {
+            await setUseBiometrics(!useBiometrics);
+        } catch (err) {
+            console.warn(err);
+            alert("Fingerprint / face unlock wasn't turned on. Your phone may not support it here, or it was cancelled. The passcode still works.");
+        } finally {
+            setBioBusy(false);
+        }
+    };
 
     const [isSettingPasscode, setIsSettingPasscode] = useState(false);
     const [newPasscode, setNewPasscode] = useState('');
@@ -50,7 +65,7 @@ export function SecuritySettings() {
     const [showPasscode, setShowPasscode] = useState(false);
     const [error, setError] = useState('');
 
-    const handleSetPasscode = () => {
+    const handleSetPasscode = async () => {
         if (newPasscode.length !== 4) {
             setError('Passcode must be 4 digits');
             return;
@@ -60,7 +75,7 @@ export function SecuritySettings() {
             return;
         }
 
-        setPasscode(newPasscode);
+        await setPasscode(newPasscode);
         setIsSettingPasscode(false);
         setNewPasscode('');
         setConfirmPasscode('');
@@ -68,14 +83,13 @@ export function SecuritySettings() {
         setShowPasscode(false);
     };
 
-    const handleDisableSecurity = () => {
+    const handleDisableSecurity = async () => {
         if (window.confirm('Are you sure you want to disable all security? Your data will be accessible to anyone with this device.')) {
-            setPasscode(null);
-            setUseBiometrics(false);
+            await setPasscode(null); // also removes the fingerprint passkey
         }
     };
 
-    const supportsBiometrics = !!window.PublicKeyCredential;
+    const supportsBiometrics = biometricsSupported();
 
     return (
         <div className="space-y-6 pb-20 max-w-lg mx-auto px-4 sm:px-0">
@@ -140,11 +154,13 @@ export function SecuritySettings() {
                                 </div>
                                 <div>
                                     <p className="font-bold text-gray-900">Biometric Unlock</p>
-                                    <p className="text-xs text-gray-500">FaceID or TouchID</p>
+                                    <p className="text-xs text-gray-500">Checked by this phone's fingerprint, face or screen lock</p>
                                 </div>
                             </div>
                             <button
-                                onClick={() => setUseBiometrics(!useBiometrics)}
+                                onClick={toggleBiometrics}
+                                disabled={bioBusy}
+                                aria-label="Fingerprint or face unlock"
                                 className={cn(
                                     "w-14 h-8 rounded-full transition-all relative",
                                     useBiometrics ? "bg-blue-600 shadow-lg shadow-blue-200" : "bg-gray-200"
@@ -155,6 +171,25 @@ export function SecuritySettings() {
                                     useBiometrics ? "right-1" : "left-1"
                                 )} />
                             </button>
+                        </div>
+                    )}
+
+                    {passcode && (
+                        <div>
+                            <p className="font-bold text-gray-900 text-sm mb-2">Lock again after leaving the app</p>
+                            <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Auto-lock">
+                                {AUTO_LOCK_CHOICES.map((c) => (
+                                    <button
+                                        key={c.minutes}
+                                        role="radio"
+                                        aria-checked={autoLock === c.minutes}
+                                        onClick={() => { setAutoLock(c.minutes); setAutoLockMinutes(c.minutes); }}
+                                        className={cn('py-2.5 px-2 text-xs font-bold rounded-xl border-2', autoLock === c.minutes ? 'border-blue-500 bg-blue-50 text-blue-700' : 'border-gray-100 text-gray-600')}
+                                    >
+                                        {c.label}
+                                    </button>
+                                ))}
+                            </div>
                         </div>
                     )}
 

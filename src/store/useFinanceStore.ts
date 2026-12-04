@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { liveQuery } from 'dexie';
+import * as security from '../lib/security';
 import { type Account, type AccountType, type AccountOrderMode, type Transaction, type Category, type Event, type Mandate, type AuditTrail, type InvestmentLog, type EventLog, type EventPlan, type FinanceSettings } from '../types';
 import { db, dbHelpers, migrateFromLocalStorage, convertLegacyAccounts } from '../lib/db';
 import { readSharedSettings, saveSetting, adoptSharedSettings, restoreSettings, DEFAULT_TYPE_ORDER } from '../lib/settings';
@@ -54,17 +55,18 @@ interface FinanceState {
     setActiveEventId: (id: string | null) => void;
     showNotice: (kind: 'error' | 'info', message: string) => void;
     dismissNotice: () => void;
-    passcode: string | null;
-    useBiometrics: boolean;
+    hasPasscode: boolean;
+    useBiometrics: boolean; // a fingerprint/face passkey exists on this device
 
     // Initialize store from IndexedDB
     initialize: () => Promise<void>;
 
     setShowInvestmentAccounts: (show: boolean) => void;
     setShowAuditTrail: (show: boolean) => void;
-    setPasscode: (passcode: string | null) => void;
-    setUseBiometrics: (use: boolean) => void;
-    unlockApp: (passcode: string) => boolean;
+    setPasscode: (passcode: string | null) => Promise<void>;
+    setUseBiometrics: (use: boolean) => Promise<void>;
+    unlockApp: (passcode: string) => Promise<boolean>;
+    unlockWithBiometrics: () => Promise<boolean>;
     lockApp: () => void;
 
     addInvestmentLog: (log: InvestmentLog) => void;
@@ -288,8 +290,8 @@ export const useFinanceStore = create<FinanceState>()((set, get) => ({
     },
     showNotice: (kind, message) => set({ notice: { kind, message } }),
     dismissNotice: () => set({ notice: null }),
-    passcode: localStorage.getItem('finance-passcode'),
-    useBiometrics: localStorage.getItem('finance-use-biometrics') === 'true',
+    hasPasscode: security.hasPasscode(),
+    useBiometrics: security.hasBiometricCredential(),
 
     setShowInvestmentAccounts: (show: boolean) => {
         saveSetting('finance-show-investment-accounts', String(show));
@@ -301,15 +303,16 @@ export const useFinanceStore = create<FinanceState>()((set, get) => ({
         set({ showAuditTrail: show });
     },
 
-    setPasscode: (passcode: string | null) => {
-        if (passcode) localStorage.setItem('finance-passcode', passcode);
-        else localStorage.removeItem('finance-passcode');
-        set({ passcode });
+    setPasscode: async (passcode: string | null) => {
+        await security.setPasscode(passcode);
+        set({ hasPasscode: security.hasPasscode(), useBiometrics: security.hasBiometricCredential() });
     },
 
-    setUseBiometrics: (use: boolean) => {
-        localStorage.setItem('finance-use-biometrics', String(use));
-        set({ useBiometrics: use });
+    setUseBiometrics: async (use: boolean) => {
+        if (use) await security.enableBiometrics(); // asks for fingerprint / face; throws if cancelled
+        else security.disableBiometrics();
+        localStorage.removeItem('finance-use-biometrics'); // old on/off flag that didn't check anything
+        set({ useBiometrics: security.hasBiometricCredential() });
     },
 
     setIncomeIncludedAccountTypes: (types: string[]) => {
@@ -322,17 +325,20 @@ export const useFinanceStore = create<FinanceState>()((set, get) => ({
         set({ expenseIncludedAccountTypes: types });
     },
 
-    unlockApp: (passcode: string) => {
-        const state = get();
-        if (state.passcode === passcode) {
-            set({ isLocked: false });
-            return true;
-        }
-        return false;
+    unlockApp: async (passcode: string) => {
+        const ok = await security.verifyPasscode(passcode);
+        if (ok) set({ isLocked: false });
+        return ok;
+    },
+
+    unlockWithBiometrics: async () => {
+        const ok = await security.verifyBiometrics();
+        if (ok) set({ isLocked: false });
+        return ok;
     },
 
     lockApp: () => {
-        if (get().passcode) {
+        if (security.hasPasscode()) {
             set({ isLocked: true });
         }
     },
@@ -359,15 +365,16 @@ export const useFinanceStore = create<FinanceState>()((set, get) => ({
             // First, try to migrate from localStorage
             await migrateFromLocalStorage();
 
+            await security.upgradeLegacyPasscode();
             await convertLegacyAccounts();
             await followDatabase(set, get);
 
-            set({ isInitialized: true, isLocked: !!localStorage.getItem('finance-passcode') });
+            set({ isInitialized: true, isLocked: security.hasPasscode(), hasPasscode: security.hasPasscode() });
 
             console.log('Store initialized from IndexedDB');
         } catch (error) {
             console.error('Error initializing store:', error);
-            set({ isInitialized: true, isLocked: !!localStorage.getItem('finance-passcode') }); // Stay locked even on error
+            set({ isInitialized: true, isLocked: security.hasPasscode() }); // Stay locked even on error
         }
         })();
         return initializePromise;

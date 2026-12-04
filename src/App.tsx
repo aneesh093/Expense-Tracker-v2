@@ -6,6 +6,7 @@ import { MobileLayout } from './components/Layout/MobileLayout';
 
 import { useFinanceStore } from './store/useFinanceStore';
 import { keepUpToDate, whenUpToDate } from './lib/sync';
+import { shouldLockOnReturn, getAutoLockMinutes } from './lib/security';
 import { useBackupScheduler } from './hooks/useBackupScheduler';
 
 import { useAutoReport } from './hooks/useAutoReport';
@@ -111,6 +112,21 @@ function App() {
   }, [initialize, checkAndRunMandates]);
 
   useEffect(() => keepUpToDate(), []);
+
+  // Lock again after the app has been in the background for the chosen time
+  useEffect(() => {
+    let hiddenAt: number | null = null;
+    const onChange = () => {
+      if (document.visibilityState === 'hidden') {
+        hiddenAt = Date.now();
+      } else if (hiddenAt !== null) {
+        if (shouldLockOnReturn(hiddenAt, Date.now(), getAutoLockMinutes())) useFinanceStore.getState().lockApp();
+        hiddenAt = null;
+      }
+    };
+    document.addEventListener('visibilitychange', onChange);
+    return () => document.removeEventListener('visibilitychange', onChange);
+  }, []);
 
   return <RouterProvider router={router} />;
 }
