@@ -1,5 +1,5 @@
 
-import { createBrowserRouter, RouterProvider, Outlet, Navigate } from 'react-router-dom';
+import { createBrowserRouter, RouterProvider, Outlet, Navigate, useLocation } from 'react-router-dom';
 import { useEffect, lazy } from 'react';
 import { Dashboard } from './pages/Dashboard';
 import { MobileLayout } from './components/Layout/MobileLayout';
@@ -39,6 +39,15 @@ const UserGuide = lazy(() => import('./pages/UserGuide').then((m) => ({ default:
 const SyncSettings = lazy(() => import('./pages/SyncSettings').then((m) => ({ default: m.SyncSettings })));
 const SecuritySettings = lazy(() => import('./pages/SecuritySettings').then((m) => ({ default: m.SecuritySettings })));
 
+/**
+ * A new form for every address: going from "edit" to "duplicate" (or to another transaction)
+ * must not carry over the previous form's state, such as edit mode or the old date.
+ */
+function FreshTransactionForm() {
+  const { pathname, search } = useLocation();
+  return <TransactionForm key={pathname + search} />;
+}
+
 function RootLayout() {
   const isLocked = useFinanceStore((state) => state.isLocked);
   return (
@@ -60,8 +69,8 @@ const router = createBrowserRouter([
           { path: '/', element: <Dashboard /> },
           { path: '/accounts', element: <Accounts /> },
           { path: '/accounts/:id', element: <AccountDetails /> },
-          { path: '/add', element: <TransactionForm /> },
-          { path: '/edit/:id', element: <TransactionForm /> },
+          { path: '/add', element: <FreshTransactionForm /> },
+          { path: '/edit/:id', element: <FreshTransactionForm /> },
           { path: '/events', element: <Events /> },
           { path: '/events/new', element: <EventForm /> },
           { path: '/events/edit/:id', element: <EventForm /> },

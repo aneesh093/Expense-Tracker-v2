@@ -3,7 +3,8 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useFinanceStore } from '../store/useFinanceStore';
 import { useShallow } from 'zustand/react/shallow';
 import { type Transaction, type TransactionType } from '../types';
-import { ArrowLeft, ChevronDown, Check, Trash2 } from 'lucide-react';
+import { ArrowLeft, ChevronDown, Check, Trash2, Copy } from 'lucide-react';
+import { recentChoices } from '../lib/quickEntry';
 import { cn, generateId, formatCurrency } from '../lib/utils';
 import { useUnsavedChanges } from '../hooks/useUnsavedChanges';
 import { shrinkImage } from '../lib/image';
@@ -12,7 +13,7 @@ export function TransactionForm() {
     const navigate = useNavigate();
     const { id } = useParams();
     const [searchParams] = useSearchParams();
-    const { accounts, categories, events, addTransaction, editTransaction, transactions, deleteTransaction, incomeIncludedAccountTypes, expenseIncludedAccountTypes, activeEventId } = useFinanceStore(useShallow((s) => ({ accounts: s.accounts, categories: s.categories, events: s.events, addTransaction: s.addTransaction, editTransaction: s.editTransaction, transactions: s.transactions, deleteTransaction: s.deleteTransaction, incomeIncludedAccountTypes: s.incomeIncludedAccountTypes, expenseIncludedAccountTypes: s.expenseIncludedAccountTypes, activeEventId: s.activeEventId })));
+    const { accounts, categories, events, addTransaction, editTransaction, transactions, deleteTransaction, restoreTransaction, showNotice, incomeIncludedAccountTypes, expenseIncludedAccountTypes, activeEventId } = useFinanceStore(useShallow((s) => ({ accounts: s.accounts, categories: s.categories, events: s.events, addTransaction: s.addTransaction, editTransaction: s.editTransaction, transactions: s.transactions, deleteTransaction: s.deleteTransaction, restoreTransaction: s.restoreTransaction, showNotice: s.showNotice, incomeIncludedAccountTypes: s.incomeIncludedAccountTypes, expenseIncludedAccountTypes: s.expenseIncludedAccountTypes, activeEventId: s.activeEventId })));
 
     const [amount, setAmount] = useState('0');
     const [type, setType] = useState<TransactionType>('expense');
@@ -98,6 +99,32 @@ export function TransactionForm() {
 
     const loadedTxIdRef = useRef<string | null>(null);
 
+    // "Duplicate": a new transaction pre-filled from an existing one (dated today, no bill photo)
+    const duplicatedFromRef = useRef<string | null>(null);
+    useEffect(() => {
+        const fromId = searchParams.get('from');
+        if (id || !fromId || duplicatedFromRef.current === fromId) return;
+        const source = transactions.find(t => t.id === fromId);
+        if (!source) return;
+        duplicatedFromRef.current = fromId;
+        setType(source.type);
+        setAmount(String(source.amount));
+        setSelectedAccountId(source.accountId);
+        setToAccountId(source.toAccountId || '');
+        setSectionId(source.sectionId || '');
+        setToSectionId(source.toSectionId || '');
+        const category = categories.find(c => c.name === source.category && c.type === source.type);
+        if (category) setSelectedCategory(category.id);
+        setSelectedEventId(source.eventId || '');
+        setNote(source.note || '');
+        setExcludeFromBalance(!!source.excludeFromBalance);
+        setIsBillPayment(source.isBillPayment !== false);
+        setIsAdjustment(!!source.isAdjustment);
+    }, [id, searchParams, transactions, categories]);
+
+    // Accounts and categories used most recently for this type, offered as one-tap choices
+    const recent = useMemo(() => recentChoices(transactions, type), [transactions, type]);
+
     // Load existing transaction for editing once per transaction id
     useEffect(() => {
         if (!id) {
@@ -162,7 +189,7 @@ export function TransactionForm() {
     // Done once, so choosing "None" afterwards isn't overridden.
     const eventPrefilledRef = useRef(false);
     useEffect(() => {
-        if (id || eventPrefilledRef.current || searchParams.get('eventId')) return;
+        if (id || eventPrefilledRef.current || searchParams.get('eventId') || searchParams.get('from')) return;
         const current = events.find(e => e.id === activeEventId);
         if (!current || current.kind === 'summary') return;
         if (current.endDate) {
@@ -176,6 +203,7 @@ export function TransactionForm() {
 
     useEffect(() => {
         if (id) return; // Don't run auto-selection logic if editing
+        if (searchParams.get('from')) return; // a duplicate keeps the original's account and category
 
         // Pre-fill from URL params
         const eventIdParam = searchParams.get('eventId');
@@ -395,7 +423,7 @@ export function TransactionForm() {
         return new Date(transactionDate + 'T' + time).toISOString();
     };
 
-    const handleSubmit = () => {
+    const handleSubmit = (addAnother = false) => {
         const value = parseFloat(amount);
         if (value <= 0) return;
         if (!selectedAccountId) {
@@ -457,6 +485,12 @@ export function TransactionForm() {
                 date: transactionDate,
                 billImage: type === 'expense' ? billImage : undefined,
             });
+        } else if (!addAnother) {
+            // Plain "Save": done, go back to where the transaction was started
+            markAsSaved();
+            setIsSaved(true);
+            navigate(-1);
+            return;
         } else {
             setAmount('0');
             setBillImage(undefined);
@@ -468,7 +502,8 @@ export function TransactionForm() {
     };
 
     const handleDeleteTransaction = () => {
-        if (id && confirm('Are you sure you want to delete this transaction?')) {
+        const deleted = transactions.find(t => t.id === id);
+        if (id && deleted && confirm('Delete this transaction?')) {
             const result = deleteTransaction(id);
             if (!result.ok) {
                 alert(result.error);
@@ -477,6 +512,13 @@ export function TransactionForm() {
             markAsSaved();
             setIsSaved(true);
             navigate(-1);
+            showNotice('info', 'Transaction deleted.', {
+                label: 'Undo',
+                run: () => {
+                    const restored = restoreTransaction(deleted);
+                    if (!restored.ok) alert(restored.error);
+                },
+            });
         }
     };
 
@@ -508,9 +550,19 @@ export function TransactionForm() {
                     </button>
                 </div>
                 {isEditing ? (
-                    <button onClick={handleDeleteTransaction} className="p-2 -mr-2 text-red-500">
-                        <Trash2 size={24} />
-                    </button>
+                    <div className="flex items-center -mr-2">
+                        <button
+                            onClick={() => navigate(`/add?from=${encodeURIComponent(id!)}`)}
+                            className="p-2 text-gray-600"
+                            aria-label="Duplicate as a new transaction"
+                            title="Duplicate"
+                        >
+                            <Copy size={22} />
+                        </button>
+                        <button onClick={handleDeleteTransaction} className="p-2 text-red-500" aria-label="Delete transaction">
+                            <Trash2 size={24} />
+                        </button>
+                    </div>
                 ) : (
                     <div className="w-10" />
                 )}
@@ -583,6 +635,19 @@ export function TransactionForm() {
                             <ChevronDown size={16} className="absolute right-0 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
                         </div>
                     </div>
+                    {!isEditing && (() => {
+                        const choices = recent.accountIds.map(rid => accountsToList.find(a => a.id === rid)).filter(Boolean) as typeof accountsToList;
+                        return choices.length > 1 ? (
+                            <div className="flex gap-2 overflow-x-auto no-scrollbar pt-1" aria-label="Recent accounts">
+                                {choices.map(acc => (
+                                    <button key={acc.id} type="button" onClick={() => { setSelectedAccountId(acc.id); setSectionId(''); }}
+                                        className={cn("px-3 py-1.5 rounded-full text-xs font-semibold border whitespace-nowrap", selectedAccountId === acc.id ? "bg-blue-50 border-blue-300 text-blue-700" : "bg-white border-gray-200 text-gray-600")}>
+                                        {acc.name}
+                                    </button>
+                                ))}
+                            </div>
+                        ) : null;
+                    })()}
                     {selectedAccount && isBalanceRestricted && (
                         <div className="flex justify-between items-center pt-1 border-t border-gray-200/60 text-xs">
                             <span className="text-gray-400">Available Balance</span>
@@ -660,7 +725,8 @@ export function TransactionForm() {
                 )}
 
                 {type !== 'transfer' ? (
-                    <div className="flex items-center justify-between bg-gray-50 p-4 rounded-xl">
+                    <div className="bg-gray-50 p-4 rounded-xl space-y-2">
+                    <div className="flex items-center justify-between">
                         <span className="text-gray-500 text-sm font-medium">Category</span>
                         <div className="relative">
                             <select
@@ -678,6 +744,20 @@ export function TransactionForm() {
                             </select>
                             <ChevronDown size={16} className="absolute right-0 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
                         </div>
+                    </div>
+                    {!isEditing && (() => {
+                        const choices = recent.categoryNames.map(n => categories.find(c => c.name === n && c.type === type)).filter(Boolean) as typeof categories;
+                        return choices.length > 1 ? (
+                            <div className="flex gap-2 overflow-x-auto no-scrollbar" aria-label="Recent categories">
+                                {choices.map(cat => (
+                                    <button key={cat.id} type="button" onClick={() => handleCategoryChange(cat.id)}
+                                        className={cn("px-3 py-1.5 rounded-full text-xs font-semibold border whitespace-nowrap", selectedCategory === cat.id ? "bg-blue-50 border-blue-300 text-blue-700" : "bg-white border-gray-200 text-gray-600")}>
+                                        {cat.name}
+                                    </button>
+                                ))}
+                            </div>
+                        ) : null;
+                    })()}
                     </div>
                 ) : null}
 
@@ -914,8 +994,17 @@ export function TransactionForm() {
                         Transaction Saved Successfully!
                     </div>
                 )}
+                {!isEditing && (
+                    <button
+                        onClick={() => handleSubmit(true)}
+                        disabled={isOverBalance}
+                        className="w-full font-semibold py-3 rounded-xl border-2 border-blue-100 text-blue-700 bg-white active:scale-[0.98] disabled:opacity-40"
+                    >
+                        Save & add another
+                    </button>
+                )}
                 <button
-                    onClick={handleSubmit}
+                    onClick={() => handleSubmit()}
                     disabled={isOverBalance}
                     className={cn(
                         "w-full font-bold py-4 rounded-xl shadow-lg transition-all flex items-center justify-center space-x-2",
@@ -925,7 +1014,7 @@ export function TransactionForm() {
                     )}
                 >
                     <Check size={20} />
-                    <span>{isEditing ? 'Update Transaction' : 'Save Transaction'}</span>
+                    <span>{isEditing ? 'Update Transaction' : 'Save'}</span>
                 </button>
             </div>
 
