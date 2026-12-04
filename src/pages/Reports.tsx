@@ -4,6 +4,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { startOfMonth, endOfMonth, isWithinInterval, format, addMonths, subMonths, startOfYear, endOfYear, addYears, subYears } from 'date-fns';
 import { PieChart, Pie, Cell, ResponsiveContainer, Legend, Tooltip } from 'recharts';
 import { ChevronLeft, ChevronRight, FileDown, TrendingUp, DollarSign, ArrowDown, ArrowUp, Filter, CreditCard, FileText, Landmark } from 'lucide-react';
+import { isRefund } from '../lib/spending';
 import { cn } from '../lib/utils';
 import { useNavigate } from 'react-router-dom';
 
@@ -177,7 +178,12 @@ export function Reports() {
     // Calculate totals
     const { totalIncome, totalExpense, totalInvestment, manualTotalExpense, eventLogsTotalExpense, totalTransferIn, totalTransferOut, totalCreditCardPayment, totalLoanRepayment } = useMemo(() => {
         const transTotals = periodTransactions.reduce((acc, t) => {
-            if (t.type === 'income') acc.totalIncome += t.amount;
+            // A refund gives back money for a purchase: it lowers spending instead of counting as income
+            if (isRefund(t)) {
+                if (t.excludeFromBalance) acc.manualTotalExpense -= t.amount;
+                else acc.totalExpense -= t.amount;
+            }
+            else if (t.type === 'income') acc.totalIncome += t.amount;
             else if (t.type === 'expense') {
                 if (t.excludeFromBalance) acc.manualTotalExpense += t.amount;
                 else acc.totalExpense += t.amount;
@@ -235,7 +241,7 @@ export function Reports() {
 
                 if (t.type === 'expense' || t.type === 'income') {
                     const current = itemMap.get(key) || 0;
-                    itemMap.set(key, current + t.amount);
+                    itemMap.set(key, current + (isRefund(t) ? -t.amount : t.amount));
                 } else if (!isCategoryFiltered) {
                     if (isInvestment(t)) {
                         const current = itemMap.get('Investment') || 0;
@@ -300,7 +306,8 @@ export function Reports() {
         const stats: Record<string, { total: number; color: string; name: string }> = {};
 
         periodTransactions.forEach(t => {
-            if (t.type !== 'expense' || t.excludeFromBalance) return;
+            if ((t.type !== 'expense' && !isRefund(t)) || t.excludeFromBalance) return;
+            const amount = isRefund(t) ? -t.amount : t.amount; // refunds lower the category's spending
 
             if (!stats[t.category]) {
                 const category = categories.find(c => c.name === t.category);
@@ -310,7 +317,7 @@ export function Reports() {
                     name: t.category
                 };
             }
-            stats[t.category].total += t.amount;
+            stats[t.category].total += amount;
         });
 
         return Object.values(stats).sort((a, b) => b.total - a.total);
@@ -334,7 +341,8 @@ export function Reports() {
 
         // Accumulate spending
         periodTransactions.forEach(t => {
-            if (t.type !== 'expense' || t.excludeFromBalance) return;
+            if ((t.type !== 'expense' && !isRefund(t)) || t.excludeFromBalance) return;
+            const amount = isRefund(t) ? -t.amount : t.amount; // refunds lower the category's spending
 
             if (!stats[t.category]) {
                 const category = categories.find(c => c.name === t.category);
@@ -352,10 +360,10 @@ export function Reports() {
                 };
             }
 
-            stats[t.category].total += t.amount;
+            stats[t.category].total += amount;
             const account = accounts.find(a => a.id === t.accountId);
             if (account?.type === 'credit') {
-                stats[t.category].cc += t.amount;
+                stats[t.category].cc += amount;
             }
         });
 

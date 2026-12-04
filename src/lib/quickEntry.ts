@@ -25,6 +25,6 @@ export function addButtonTarget(pathname: string): string | null {
     if (account) return `/add?accountId=${encodeURIComponent(account[1])}`;
     const event = pathname.match(/^\/events\/([^/]+)$/);
     if (event && event[1] !== 'new') return `/add?eventId=${encodeURIComponent(event[1])}`;
-    if (['/accounts', '/events', '/reports', '/reports/transactions', '/categories', '/mandates'].includes(pathname)) return '/add';
+    if (['/activity', '/budgets', '/accounts', '/events', '/reports', '/reports/transactions', '/categories', '/mandates'].includes(pathname)) return '/add';
     return null;
 }

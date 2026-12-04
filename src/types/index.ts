@@ -74,6 +74,7 @@ export interface Transaction {
     excludeFromBalance?: boolean;
     isBillPayment?: boolean; // Flag for credit card bill payments
     isAdjustment?: boolean; // Flag for credit card adjustment transactions (added to billed amount)
+    isRefund?: boolean; // Income that gives back money for an earlier purchase; its category is an EXPENSE category
     sectionId?: string; // Optional subsection of the source account
     toSectionId?: string; // Optional subsection of the destination account (transfers)
     billImage?: string; // Base64 string of the attached bill

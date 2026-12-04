@@ -36,6 +36,8 @@ const TransactionSettings = lazy(() => import('./pages/TransactionSettings').the
 const AccountOrderSettings = lazy(() => import('./pages/AccountOrderSettings').then((m) => ({ default: m.AccountOrderSettings })));
 const About = lazy(() => import('./pages/About').then((m) => ({ default: m.About })));
 const UserGuide = lazy(() => import('./pages/UserGuide').then((m) => ({ default: m.UserGuide })));
+const Activity = lazy(() => import('./pages/Activity').then((m) => ({ default: m.Activity })));
+const Budgets = lazy(() => import('./pages/Budgets').then((m) => ({ default: m.Budgets })));
 const SyncSettings = lazy(() => import('./pages/SyncSettings').then((m) => ({ default: m.SyncSettings })));
 const SecuritySettings = lazy(() => import('./pages/SecuritySettings').then((m) => ({ default: m.SecuritySettings })));
 
@@ -81,6 +83,8 @@ const router = createBrowserRouter([
           { path: '/settings/preferences', element: <AppPreferences /> },
           { path: '/settings/account-order', element: <AccountOrderSettings /> },
           { path: '/settings/transactions', element: <TransactionSettings /> },
+          { path: '/activity', element: <Activity /> },
+          { path: '/budgets', element: <Budgets /> },
           { path: '/settings/sync', element: <SyncSettings /> },
           { path: '/settings/security', element: <SecuritySettings /> },
           { path: '/settings/audit-trail', element: <AuditTrail /> },

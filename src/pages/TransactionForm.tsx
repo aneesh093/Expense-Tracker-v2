@@ -41,6 +41,9 @@ export function TransactionForm() {
     const [excludeFromBalance, setExcludeFromBalance] = useState(false);
     const [isBillPayment, setIsBillPayment] = useState(false);
     const [isAdjustment, setIsAdjustment] = useState(false);
+    const [isRefundEntry, setIsRefundEntry] = useState(false);
+    // A refund is income whose category is the EXPENSE category it gives money back for
+    const categoryType: TransactionType = type === 'income' && isRefundEntry ? 'expense' : type;
     const [isEditing, setIsEditing] = useState(false);
     const [showKeypad, setShowKeypad] = useState(false);
     const [billImage, setBillImage] = useState<string | undefined>(undefined);
@@ -113,17 +116,18 @@ export function TransactionForm() {
         setToAccountId(source.toAccountId || '');
         setSectionId(source.sectionId || '');
         setToSectionId(source.toSectionId || '');
-        const category = categories.find(c => c.name === source.category && c.type === source.type);
+        const category = categories.find(c => c.name === source.category && c.type === (source.type === 'income' && source.isRefund ? 'expense' : source.type));
         if (category) setSelectedCategory(category.id);
         setSelectedEventId(source.eventId || '');
         setNote(source.note || '');
         setExcludeFromBalance(!!source.excludeFromBalance);
         setIsBillPayment(source.isBillPayment !== false);
         setIsAdjustment(!!source.isAdjustment);
+        setIsRefundEntry(!!source.isRefund);
     }, [id, searchParams, transactions, categories]);
 
     // Accounts and categories used most recently for this type, offered as one-tap choices
-    const recent = useMemo(() => recentChoices(transactions, type), [transactions, type]);
+    const recent = useMemo(() => recentChoices(transactions, categoryType), [transactions, categoryType]);
 
     // Load existing transaction for editing once per transaction id
     useEffect(() => {
@@ -143,7 +147,8 @@ export function TransactionForm() {
             if (transaction.type === 'transfer') {
                 setToAccountId(transaction.toAccountId || '');
             }
-            const category = categories.find(c => c.name === transaction.category);
+            const category = categories.find(c => c.name === transaction.category && c.type === (transaction.type === 'income' && transaction.isRefund ? 'expense' : transaction.type))
+                ?? categories.find(c => c.name === transaction.category);
             const categoryId = category ? category.id : (categories[0]?.id || '');
             setSelectedCategory(categoryId);
             setSectionId(transaction.sectionId || '');
@@ -169,6 +174,7 @@ export function TransactionForm() {
             // Unset counts as a bill payment in card calculations, so load it as ON (not false)
             setIsBillPayment(transaction.isBillPayment !== false);
             setIsAdjustment(!!transaction.isAdjustment);
+            setIsRefundEntry(!!transaction.isRefund);
             setBillImage(transaction.billImage);
             setIsEditing(true);
             setInitialValues({
@@ -222,8 +228,8 @@ export function TransactionForm() {
         // Final category selection logic for NEW transactions
         const sortedCategories = categories.slice().sort((a, b) => a.name.localeCompare(b.name));
         const activeCategoryObj = categories.find(c => c.id === selectedCategory);
-        if (!selectedCategory || !activeCategoryObj || activeCategoryObj.type !== type) {
-            const firstValidCategory = sortedCategories.find(c => c.type === type);
+        if (!selectedCategory || !activeCategoryObj || activeCategoryObj.type !== categoryType) {
+            const firstValidCategory = sortedCategories.find(c => c.type === categoryType);
             if (firstValidCategory) {
                 setSelectedCategory(firstValidCategory.id);
                 setNote(prevNote => {
@@ -236,7 +242,7 @@ export function TransactionForm() {
                 setSelectedCategory('');
             }
         }
-    }, [id, searchParams, type, getVisibleAccounts, categories, selectedAccountId, selectedCategory]);
+    }, [id, searchParams, type, categoryType, getVisibleAccounts, categories, selectedAccountId, selectedCategory]);
 
     const visibleAccounts = getVisibleAccounts(type);
 
@@ -464,6 +470,7 @@ export function TransactionForm() {
             excludeFromBalance,
             isBillPayment: type === 'transfer' && isToCreditCard ? isBillPayment : undefined,
             isAdjustment: type === 'expense' && isCreditCard ? isAdjustment : undefined,
+            isRefund: type === 'income' && isRefundEntry ? true : undefined,
             billImage: type === 'expense' ? billImage : undefined
         };
 
@@ -735,7 +742,7 @@ export function TransactionForm() {
                                 className="appearance-none bg-transparent font-medium text-gray-900 pr-8 text-right focus:outline-none cursor-pointer"
                             >
                                 {categories
-                                    .filter(cat => cat.type === type)
+                                    .filter(cat => cat.type === categoryType)
                                     .sort((a, b) => a.name.localeCompare(b.name))
                                     .map(cat => (
                                         <option key={cat.id} value={cat.id}>{cat.name}</option>
@@ -746,7 +753,7 @@ export function TransactionForm() {
                         </div>
                     </div>
                     {!isEditing && (() => {
-                        const choices = recent.categoryNames.map(n => categories.find(c => c.name === n && c.type === type)).filter(Boolean) as typeof categories;
+                        const choices = recent.categoryNames.map(n => categories.find(c => c.name === n && c.type === categoryType)).filter(Boolean) as typeof categories;
                         return choices.length > 1 ? (
                             <div className="flex gap-2 overflow-x-auto no-scrollbar" aria-label="Recent categories">
                                 {choices.map(cat => (
@@ -922,6 +929,25 @@ export function TransactionForm() {
                         <ChevronDown size={16} className="absolute right-0 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
                     </div>
                 </div>
+
+                {/* Refund: money back for a purchase, counted against that purchase's category */}
+                {type === 'income' && (
+                    <button
+                        type="button"
+                        onClick={() => setIsRefundEntry(!isRefundEntry)}
+                        className="w-full flex items-center justify-between bg-emerald-50/60 border border-emerald-100 p-4 rounded-2xl text-left"
+                    >
+                        <span className="flex flex-col">
+                            <span className="text-emerald-900 text-sm font-bold">This is a refund</span>
+                            <span className="text-emerald-700 text-[11px] font-medium leading-tight">
+                                Lowers spending in the purchase's category instead of counting as income
+                            </span>
+                        </span>
+                        <span className={cn('relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors', isRefundEntry ? 'bg-emerald-600' : 'bg-gray-200')}>
+                            <span className={cn('inline-block h-4 w-4 transform rounded-full bg-white transition-transform', isRefundEntry ? 'translate-x-6' : 'translate-x-1')} />
+                        </span>
+                    </button>
+                )}
 
                 {/* Balance Exclusion Toggle */}
                 <div className="bg-blue-50/50 border border-blue-100 p-4 rounded-2xl">
