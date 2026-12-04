@@ -23,6 +23,9 @@ const stripBillImage = (t: Transaction): Transaction => {
     return rest;
 };
 
+/** A button on a notice, e.g. Undo. Notices with one hide themselves after a few seconds. */
+export type NoticeAction = { label: string; run: () => void };
+
 interface FinanceState {
     accounts: Account[];
     transactions: Transaction[];
@@ -49,11 +52,13 @@ interface FinanceState {
     showAuditTrail: boolean;
     isLocked: boolean;
     // A message for the user (e.g. a save that failed, a mandate that couldn't run)
-    notice: { kind: 'error' | 'info'; message: string } | null;
+    notice: { kind: 'error' | 'info'; message: string; action?: NoticeAction } | null;
     // The event new transactions are added to automatically ("I'm in Bangalore now")
     activeEventId: string | null;
     setActiveEventId: (id: string | null) => void;
-    showNotice: (kind: 'error' | 'info', message: string) => void;
+    showNotice: (kind: 'error' | 'info', message: string, action?: NoticeAction) => void;
+    // Put back a transaction that was just deleted (Undo)
+    restoreTransaction: (transaction: Transaction) => TxResult;
     dismissNotice: () => void;
     hasPasscode: boolean;
     useBiometrics: boolean; // a fingerprint/face passkey exists on this device
@@ -288,7 +293,7 @@ export const useFinanceStore = create<FinanceState>()((set, get) => ({
         else localStorage.removeItem('finance-active-event-id');
         set({ activeEventId: id });
     },
-    showNotice: (kind, message) => set({ notice: { kind, message } }),
+    showNotice: (kind, message, action) => set({ notice: { kind, message, action } }),
     dismissNotice: () => set({ notice: null }),
     hasPasscode: security.hasPasscode(),
     useBiometrics: security.hasBiometricCredential(),
@@ -559,6 +564,21 @@ export const useFinanceStore = create<FinanceState>()((set, get) => ({
             audit: makeAudit('delete', id, transaction),
             changedAccounts: changedAccounts(state.accounts, accounts),
             deleteTransactionIds: [id],
+        });
+        return ok();
+    },
+
+    restoreTransaction: (transaction) => {
+        const state = get();
+        if (state.transactions.some((t) => t.id === transaction.id)) return ok(); // already back
+        // No balance check: this only puts back exactly what was there a moment ago
+        const accounts = applyTransaction(state.accounts, transaction, 1);
+        commitLedgerChange(set, get, {
+            accounts,
+            transactions: [...state.transactions, transaction],
+            audit: { ...makeAudit('create', transaction.id, undefined, transaction), note: 'Restored with Undo' },
+            changedAccounts: changedAccounts(state.accounts, accounts),
+            putTransactions: [transaction],
         });
         return ok();
     },

@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { AlertTriangle, Info, X } from 'lucide-react';
 import { useFinanceStore } from '../store/useFinanceStore';
 import { cn } from '../lib/utils';
@@ -6,6 +7,16 @@ import { cn } from '../lib/utils';
 export function NoticeBanner() {
     const notice = useFinanceStore((s) => s.notice);
     const dismissNotice = useFinanceStore((s) => s.dismissNotice);
+
+    // A notice with a button (e.g. Undo) is only useful for a short while
+    useEffect(() => {
+        if (!notice?.action) return;
+        const t = setTimeout(() => {
+            if (useFinanceStore.getState().notice === notice) dismissNotice();
+        }, 8000);
+        return () => clearTimeout(t);
+    }, [notice, dismissNotice]);
+
     if (!notice) return null;
 
     const isError = notice.kind === 'error';
@@ -20,6 +31,14 @@ export function NoticeBanner() {
             >
                 {isError ? <AlertTriangle size={18} className="shrink-0 mt-0.5" /> : <Info size={18} className="shrink-0 mt-0.5" />}
                 <p className="flex-1 leading-snug">{notice.message}</p>
+                {notice.action && (
+                    <button
+                        onClick={() => { notice.action!.run(); dismissNotice(); }}
+                        className="shrink-0 font-bold underline underline-offset-2 px-1"
+                    >
+                        {notice.action.label}
+                    </button>
+                )}
                 <button onClick={dismissNotice} aria-label="Dismiss" className="shrink-0 p-1 -m-1 rounded-full hover:bg-black/5">
                     <X size={16} />
                 </button>
