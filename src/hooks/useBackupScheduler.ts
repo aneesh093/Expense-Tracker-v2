@@ -1,99 +1,32 @@
 import { useEffect } from 'react';
 import { useFinanceStore } from '../store/useFinanceStore';
-import { readAllSettings } from '../lib/settings';
+import { downloadBackup } from '../lib/backup';
+import { getBackupFrequency, getLastBackup, isBackupDue } from '../lib/backupSchedule';
 
+/**
+ * Downloads a backup file (ZIP, same as "Backup Data") from 9 PM when one is due: weekly by default,
+ * or daily / off, chosen under Backup & Restore. It used to download one every day, which quietly
+ * filled the Downloads folder on phones.
+ */
 export function useBackupScheduler() {
-    // Only re-run when initialization finishes; data is read fresh via getState() at backup time,
-    // so this hook doesn't re-render the whole app on every store change.
     const isInitialized = useFinanceStore((state) => state.isInitialized);
 
     useEffect(() => {
-        // Check if auto-backup is enabled
         if (!isInitialized) return;
-        const isEnabled = localStorage.getItem('auto-backup-enabled') !== 'false';
-        if (!isEnabled) return;
-
-        // Function to check if it's time for backup
-        const checkBackupTime = () => {
-            const now = new Date();
-
-            // Convert to IST (UTC+5:30)
-            const istTime = new Date(now.toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
-            const hours = istTime.getHours();
-
-            // From 9 PM IST onward (not only the exact minute 21:00, which was easy to miss)
-            if (hours >= 21) {
-                // Check if we already backed up today
-                const lastBackup = localStorage.getItem('last-auto-backup');
-                const today = istTime.toDateString();
-
-                if (lastBackup !== today) {
-                    performBackup();
-                    localStorage.setItem('last-auto-backup', today);
-                }
-            }
-        };
-
-        // Function to perform the backup
-        const performBackup = () => {
+        let running = false;
+        const check = async () => {
+            if (running || !isBackupDue(new Date(), getLastBackup(), getBackupFrequency())) return;
+            running = true;
             try {
-                const { accounts, transactions, categories, mandates, events, auditTrails, investmentLogs, eventLogs, eventPlans } = useFinanceStore.getState();
-                // Create backup data
-                const backupData = {
-                    accounts,
-                    transactions,
-                    categories,
-                    mandates,
-                    events,
-                    auditTrails,
-                    investmentLogs,
-                    eventLogs,
-                    eventPlans,
-                    settings: readAllSettings(),
-                    exportDate: new Date().toISOString(),
-                    version: '1.0'
-                };
-
-                // Create JSON blob
-                const blob = new Blob([JSON.stringify(backupData, null, 2)], {
-                    type: 'application/json'
-                });
-
-                // Create download link
-                const url = URL.createObjectURL(blob);
-                const link = document.createElement('a');
-
-                // Format filename with timestamp
-                const now = new Date();
-                const istTime = new Date(now.toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
-                const timestamp = istTime.toISOString()
-                    .replace(/T/, '-')
-                    .replace(/:/g, '')
-                    .slice(0, 15);
-
-                link.href = url;
-                link.download = `finance-backup-${timestamp}.json`;
-
-                // Trigger download
-                document.body.appendChild(link);
-                link.click();
-
-                // Cleanup
-                document.body.removeChild(link);
-                URL.revokeObjectURL(url);
-
-                console.log('Auto-backup completed successfully');
+                await downloadBackup('finance_auto_backup');
             } catch (error) {
                 console.error('Auto-backup failed:', error);
+            } finally {
+                running = false;
             }
         };
-
-        // Check every minute
-        const interval = setInterval(checkBackupTime, 60000);
-
-        // Also check immediately on mount
-        checkBackupTime();
-
+        check();
+        const interval = setInterval(check, 60_000);
         return () => clearInterval(interval);
     }, [isInitialized]);
 }

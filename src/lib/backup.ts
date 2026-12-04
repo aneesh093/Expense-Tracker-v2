@@ -3,6 +3,7 @@ import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
 import type { Table } from 'dexie';
 import { db, DATA_TABLES } from './db';
 import { readAllSettings } from './settings';
+import { recordBackup } from './backupSchedule';
 import type { FinanceSettings } from '../types';
 
 /** Download a ZIP of the whole database plus settings. */
@@ -23,6 +24,7 @@ export async function downloadBackup(prefix = 'finance_backup') {
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    recordBackup();
 }
 
 export type BackupContents = Record<string, unknown[]> & { settings?: FinanceSettings };
