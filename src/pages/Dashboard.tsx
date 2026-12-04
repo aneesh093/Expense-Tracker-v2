@@ -4,6 +4,8 @@ import { useFinanceStore } from '../store/useFinanceStore';
 import { useShallow } from 'zustand/react/shallow';
 import { isAccountTypeHidden } from '../lib/accountTypes';
 import { spendByDay } from '../lib/spending';
+import { monthBudgets } from '../lib/budgets';
+import { cardsDueSoon } from '../lib/cardDue';
 import { getLocalYYYYMMDD } from '../lib/mandateDates';
 import {
     format,
@@ -39,8 +41,9 @@ export function Dashboard() {
         isBalanceHidden,
         toggleBalanceHidden,
         hiddenAccountTypes,
-        getCreditCardStats
-    } = useFinanceStore(useShallow((s) => ({ accounts: s.accounts, transactions: s.transactions, events: s.events, isBalanceHidden: s.isBalanceHidden, toggleBalanceHidden: s.toggleBalanceHidden, hiddenAccountTypes: s.hiddenAccountTypes, getCreditCardStats: s.getCreditCardStats })));
+        getCreditCardStats,
+        categories
+    } = useFinanceStore(useShallow((s) => ({ categories: s.categories, accounts: s.accounts, transactions: s.transactions, events: s.events, isBalanceHidden: s.isBalanceHidden, toggleBalanceHidden: s.toggleBalanceHidden, hiddenAccountTypes: s.hiddenAccountTypes, getCreditCardStats: s.getCreditCardStats })));
 
     const [spendViewMode, setSpendViewMode] = useState<'week' | 'month'>('week');
     const [weekOffset, setWeekOffset] = useState(0);
@@ -85,6 +88,14 @@ export function Dashboard() {
             return sum + acc.balance;
         }, 0);
     }, [accounts, transactions, hiddenAccountTypes, getCreditCardStats]);
+
+    const cardsDue = useMemo(
+        () => cardsDueSoon(accounts, (id) => getCreditCardStats(id).billed),
+        [accounts, getCreditCardStats, transactions] // eslint-disable-line react-hooks/exhaustive-deps -- card stats change with transactions
+    );
+    const budgetLines = useMemo(() => monthBudgets(transactions, accounts, categories, new Date()), [transactions, accounts, categories]);
+    const budgetsOver = budgetLines.filter((l) => l.status === 'over').length;
+    const budgetsNear = budgetLines.filter((l) => l.status === 'near').length;
 
     const dailySpend = useMemo(() => spendByDay(transactions, accounts), [transactions, accounts]);
 
@@ -306,6 +317,36 @@ export function Dashboard() {
                 </div>
             </div>
 
+            {/* Card bills due soon */}
+            {cardsDue.length > 0 && (
+                <section className="bg-white rounded-2xl border border-gray-100 shadow-sm divide-y divide-gray-50" aria-label="Card bills due">
+                    {cardsDue.map((c) => (
+                        <button key={c.account.id} onClick={() => navigate(`/accounts/${c.account.id}`)} className="w-full flex items-center justify-between gap-3 p-3.5 text-left">
+                            <span className="min-w-0">
+                                <span className="block text-sm font-semibold text-gray-900 truncate">{c.account.name} bill</span>
+                                <span className={cn('block text-[11px] font-semibold', c.daysLeft < 0 ? 'text-rose-600' : c.daysLeft <= 3 ? 'text-amber-600' : 'text-gray-500')}>
+                                    {c.daysLeft < 0 ? `Overdue by ${-c.daysLeft} day${c.daysLeft === -1 ? '' : 's'}` : c.daysLeft === 0 ? 'Due today' : `Due in ${c.daysLeft} day${c.daysLeft === 1 ? '' : 's'}`} · {format(c.dueDate, 'd MMM')}
+                                </span>
+                            </span>
+                            <span className="text-sm font-bold tabular-nums text-gray-900 shrink-0">{isBalanceHidden ? '•••••' : formatCurrency(c.amount)}</span>
+                        </button>
+                    ))}
+                </section>
+            )}
+
+            {/* Budgets this month */}
+            {budgetLines.length > 0 && (
+                <button onClick={() => navigate('/budgets')} className="w-full flex items-center justify-between gap-3 bg-white rounded-2xl border border-gray-100 shadow-sm p-3.5 text-left">
+                    <span>
+                        <span className="block text-sm font-semibold text-gray-900">Budgets this month</span>
+                        <span className="block text-[11px] text-gray-500">
+                            {budgetsOver ? `${budgetsOver} over` : 'All within limits'}{budgetsNear ? ` · ${budgetsNear} nearly used` : ''}
+                        </span>
+                    </span>
+                    <ChevronRight size={18} className="text-gray-300" />
+                </button>
+            )}
+
             {/* Spend Visual (Week / Month view with Most & Least Spent Days) */}
             <section>
                 <div className="flex justify-between items-center mb-4">
@@ -516,6 +557,7 @@ export function Dashboard() {
                             </p>
                         )}
                     </div>
+                    <button onClick={() => navigate('/activity')} className="text-sm font-semibold text-blue-600 shrink-0">See all</button>
                 </div>
 
                 <div className="space-y-3">

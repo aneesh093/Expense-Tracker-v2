@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { useFinanceStore } from '../store/useFinanceStore';
+import { isRefund } from '../lib/spending';
 import { endOfMonth, format, isSameDay, startOfMonth } from 'date-fns';
 
 export function useAutoReport() {
@@ -90,7 +91,11 @@ export function useAutoReport() {
                     };
 
                     const totals = relevantTransactions.reduce((acc, t) => {
-                        if (t.type === 'income') acc.totalIncome += t.amount;
+                        if (isRefund(t)) {
+                            if (t.excludeFromBalance) acc.manualTotalExpense -= t.amount;
+                            else acc.totalExpense -= t.amount;
+                        }
+                        else if (t.type === 'income') acc.totalIncome += t.amount;
                         else if (t.type === 'expense') {
                             if (t.excludeFromBalance) acc.manualTotalExpense += t.amount;
                             else acc.totalExpense += t.amount;
