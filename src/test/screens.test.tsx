@@ -76,7 +76,7 @@ const ROUTES = [
     '/logs/new?eventId=e-trip', '/logs/edit/l-1', '/plans/new?eventId=e-trip', '/plans/edit/p-1',
     '/settings', '/settings/preferences', '/settings/account-order', '/settings/transactions', '/settings/sync',
     '/settings/security', '/settings/audit-trail', '/settings/backup', '/settings/about', '/settings/user-guide',
-    '/settings/report-sources',
+    '/settings/reports',
 ];
 
 let errors: string[] = [];

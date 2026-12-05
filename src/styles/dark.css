@@ -12,7 +12,6 @@
 .dark .bg-gray-200{background-color:#334155}
 .dark .hover\:bg-gray-200:hover{background-color:#334155}
 .dark .active\:bg-gray-200:active{background-color:#334155}
-.dark .bg-gray-200\/50{background-color:rgb(51 65 85 / 0.5)}
 .dark .bg-gray-200\/70{background-color:rgb(51 65 85 / 0.7)}
 .dark .bg-gray-300{background-color:#475569}
 .dark .text-gray-300{color:#475569}
@@ -123,8 +122,6 @@
 .dark .border-indigo-100{border-color:rgb(49 46 129 / 0.8)}
 .dark .text-indigo-600{color:#818cf8}
 .dark .text-indigo-700{color:#a5b4fc}
-.dark .bg-violet-50{background-color:rgb(76 29 149 / 0.35)}
-.dark .text-violet-600{color:#a78bfa}
 .dark .bg-purple-50{background-color:rgb(88 28 135 / 0.35)}
 .dark .bg-purple-50\/50{background-color:rgb(88 28 135 / 0.18)}
 .dark .bg-purple-100{background-color:rgb(88 28 135 / 0.55)}

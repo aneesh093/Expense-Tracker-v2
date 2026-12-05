@@ -1,25 +1,26 @@
-import { useState, useMemo, useRef, useEffect, useCallback } from 'react';
+import { useState, useMemo, useRef, useEffect } from 'react';
 import { useFinanceStore } from '../store/useFinanceStore';
 import { useShallow } from 'zustand/react/shallow';
 import { startOfMonth, endOfMonth, isWithinInterval, format, addMonths, subMonths, startOfYear, endOfYear, addYears, subYears } from 'date-fns';
 import { PieChart, Pie, Cell, ResponsiveContainer, Legend, Tooltip } from 'recharts';
 import { ChevronLeft, ChevronRight, FileDown, TrendingUp, DollarSign, ArrowDown, ArrowUp, Filter, CreditCard, FileText, Landmark } from 'lucide-react';
 import { isRefund } from '../lib/spending';
+import { reportTransactions, reportEventLogs, reportTotals, reportBreakdown, openingBalances as computeOpeningBalances } from '../lib/report';
 import { cn } from '../lib/utils';
 import { useNavigate } from 'react-router-dom';
-import type { Transaction } from '../types';
 
 const COLORS = ['#0088FE', '#00C49F', '#FFBB28', '#FF8042', '#8884d8', '#82ca9d', '#ff7300', '#387908'];
 
 export function Reports() {
     const navigate = useNavigate();
-    const { transactions, categories, accounts, events, eventLogs, reportSortBy, setReportSortBy, showEventsInReport, showLogsInReport, showManualInReport, showCategorySummaryInReport, setShowCategorySummaryInReport, showBudgetAndLimitsInReport, setShowBudgetAndLimitsInReport, pdfIncludeCharts, pdfIncludeAccountSummary, pdfIncludeTransactions, pdfIncludeEventSummary, getCreditCardStats } = useFinanceStore(useShallow((s) => ({ transactions: s.transactions, categories: s.categories, accounts: s.accounts, events: s.events, eventLogs: s.eventLogs, reportSortBy: s.reportSortBy, setReportSortBy: s.setReportSortBy, showEventsInReport: s.showEventsInReport, showLogsInReport: s.showLogsInReport, showManualInReport: s.showManualInReport, showCategorySummaryInReport: s.showCategorySummaryInReport, setShowCategorySummaryInReport: s.setShowCategorySummaryInReport, showBudgetAndLimitsInReport: s.showBudgetAndLimitsInReport, setShowBudgetAndLimitsInReport: s.setShowBudgetAndLimitsInReport, pdfIncludeCharts: s.pdfIncludeCharts, pdfIncludeAccountSummary: s.pdfIncludeAccountSummary, pdfIncludeTransactions: s.pdfIncludeTransactions, pdfIncludeEventSummary: s.pdfIncludeEventSummary, getCreditCardStats: s.getCreditCardStats })));
+    const { transactions, categories, accounts, events, eventLogs, reportSortBy, setReportSortBy, showEventsInReport, showLogsInReport, showManualInReport, setShowManualInReport, setShowEventsAndLogsInReport, showCategorySummaryInReport, setShowCategorySummaryInReport, showBudgetAndLimitsInReport, setShowBudgetAndLimitsInReport, pdfIncludeCharts, pdfIncludeAccountSummary, pdfIncludeTransactions, pdfIncludeEventSummary, getCreditCardStats } = useFinanceStore(useShallow((s) => ({ transactions: s.transactions, categories: s.categories, accounts: s.accounts, events: s.events, eventLogs: s.eventLogs, reportSortBy: s.reportSortBy, setReportSortBy: s.setReportSortBy, showEventsInReport: s.showEventsInReport, showLogsInReport: s.showLogsInReport, showManualInReport: s.showManualInReport, setShowManualInReport: s.setShowManualInReport, setShowEventsAndLogsInReport: s.setShowEventsAndLogsInReport, showCategorySummaryInReport: s.showCategorySummaryInReport, setShowCategorySummaryInReport: s.setShowCategorySummaryInReport, showBudgetAndLimitsInReport: s.showBudgetAndLimitsInReport, setShowBudgetAndLimitsInReport: s.setShowBudgetAndLimitsInReport, pdfIncludeCharts: s.pdfIncludeCharts, pdfIncludeAccountSummary: s.pdfIncludeAccountSummary, pdfIncludeTransactions: s.pdfIncludeTransactions, pdfIncludeEventSummary: s.pdfIncludeEventSummary, getCreditCardStats: s.getCreditCardStats })));
 
     // View Mode State
     const [viewMode, setViewMode] = useState<'monthly' | 'yearly'>('monthly');
 
     // Filter State
-    // showEventsInReport is used from store
+    // Events and trip logs are one section (older versions stored two switches)
+    const showEventsAndLogs = showEventsInReport || showLogsInReport;
     const [selectedAccountId, setSelectedAccountId] = useState<string>('all');
     const [selectedCategoryName, setSelectedCategoryName] = useState<string>('all');
     const [selectedEventId, setSelectedEventId] = useState<string>('all');
@@ -43,92 +44,25 @@ export function Reports() {
     const [currentDate, setCurrentDate] = useState(new Date());
 
     // Calculate start and end based on view mode
-    const periodStart = viewMode === 'monthly' ? startOfMonth(currentDate) : startOfYear(currentDate);
-    const periodEnd = viewMode === 'monthly' ? endOfMonth(currentDate) : endOfYear(currentDate);
+    const periodStart = useMemo(() => viewMode === 'monthly' ? startOfMonth(currentDate) : startOfYear(currentDate), [viewMode, currentDate]);
+    const periodEnd = useMemo(() => viewMode === 'monthly' ? endOfMonth(currentDate) : endOfYear(currentDate), [viewMode, currentDate]);
 
-    // Filter transactions for current period
-    const periodTransactions = useMemo(() => {
-        const reportAccountIds = new Set(
-            accounts
-                .filter(a => a.includeInReports !== false && a.includeInNetWorth !== false)
-                .map(a => a.id)
-        );
+    // What this report counts (shared with the automatic monthly PDF, see lib/report.ts)
+    const reportFilter = useMemo(() => ({ accountId: selectedAccountId, category: selectedCategoryName, eventId: selectedEventId }),
+        [selectedAccountId, selectedCategoryName, selectedEventId]);
 
-        const relevantTransactions = transactions.filter(t => {
-            // Check if source or destination account is excluded from calculations
-            const account = accounts.find(a => a.id === t.accountId);
-            if (account && account.includeInNetWorth === false) return false;
-            if (t.toAccountId) {
-                const toAccount = accounts.find(a => a.id === t.toAccountId);
-                if (toAccount && toAccount.includeInNetWorth === false) return false;
-            }
+    const periodTransactions = useMemo(() =>
+        reportTransactions(transactions, accounts, events, periodStart, periodEnd, reportFilter).sort((a, b) =>
+            reportSortBy === 'date' ? new Date(b.date).getTime() - new Date(a.date).getTime() : b.amount - a.amount),
+        [transactions, accounts, events, periodStart, periodEnd, reportFilter, reportSortBy]);
 
-            // Check event exclusion
-            if (t.eventId) {
-                const event = events.find(e => e.id === t.eventId);
-                if (event?.includeInReports === false) return false;
-            }
-
-            // Account basic inclusion logic
-            const isIncluded = t.excludeFromBalance ||
-                reportAccountIds.size === 0 ||
-                reportAccountIds.has(t.accountId) ||
-                (t.toAccountId && reportAccountIds.has(t.toAccountId));
-
-            if (!isIncluded) return false;
-
-            // Specific account filter
-            if (selectedAccountId !== 'all') {
-                if (!(t.accountId === selectedAccountId || t.toAccountId === selectedAccountId)) return false;
-            }
-
-            // Category filter
-            if (selectedCategoryName !== 'all') {
-                if (t.category !== selectedCategoryName) return false;
-            }
-
-            // Event filter
-            if (selectedEventId !== 'all') {
-                if (t.eventId !== selectedEventId) return false;
-            }
-
-            return true;
-        });
-
-        return relevantTransactions
-            .filter(t => isWithinInterval(new Date(t.date), { start: periodStart, end: periodEnd }))
-            .sort((a, b) => {
-                if (reportSortBy === 'date') {
-                    return new Date(b.date).getTime() - new Date(a.date).getTime();
-                }
-                return b.amount - a.amount;
-            });
-    }, [transactions, accounts, selectedAccountId, selectedCategoryName, selectedEventId, periodStart, periodEnd, reportSortBy, events]);
-
-    // Filter event logs for current period
-    const periodEventLogs = useMemo(() => {
-        if (selectedCategoryName !== 'all') return []; // Logs don't have categories
-        return eventLogs.filter(l => {
-            const event = events.find(e => e.id === l.eventId);
-            if (event?.includeInReports === false) return false;
-
-            // Event filter
-            if (selectedEventId !== 'all' && l.eventId !== selectedEventId) return false;
-
-            return isWithinInterval(new Date(l.date), { start: periodStart, end: periodEnd });
-        });
-    }, [eventLogs, periodStart, periodEnd, events, selectedCategoryName, selectedEventId]);
+    const periodEventLogs = useMemo(() => reportEventLogs(eventLogs, events, periodStart, periodEnd, reportFilter),
+        [eventLogs, events, periodStart, periodEnd, reportFilter]);
 
     // All transactions for the period (ignoring report source filters) for Account Summary
     const allPeriodTransactions = useMemo(() => {
         return transactions.filter(t => isWithinInterval(new Date(t.date), { start: periodStart, end: periodEnd }));
     }, [transactions, periodStart, periodEnd]);
-
-    const isInvestment = useCallback((t: Transaction) => {
-        if (t.type !== 'transfer' || !t.toAccountId) return false;
-        const toAccount = accounts.find(a => a.id === t.toAccountId);
-        return toAccount?.type === 'stock' || toAccount?.type === 'mutual-fund';
-    }, [accounts]);
 
     const handlePrev = () => {
         setCurrentDate(prev => viewMode === 'monthly' ? subMonths(prev, 1) : subYears(prev, 1));
@@ -138,148 +72,20 @@ export function Reports() {
         setCurrentDate(prev => viewMode === 'monthly' ? addMonths(prev, 1) : addYears(prev, 1));
     };
 
-    const openingBalances = useMemo(() => {
-        const balances: Record<string, number> = {};
-        accounts.forEach(acc => {
-            if (acc.includeInNetWorth === false) return; // Skip excluded accounts
-            // A credit card is a liability: open at minus what was owed just before the period
-            // (billed + unbilled), not its stored balance, which isn't the amount owed.
-            if (acc.type === 'credit') {
-                const { billed, unbilled } = getCreditCardStats(acc.id, new Date(periodStart.getTime() - 1));
-                balances[acc.id] = 0 - (billed + unbilled); // "0 -" avoids a printed "-0"
-                return;
-            }
-            const isLoan = acc.type === 'loan';
-            const currentAssetBalance = isLoan ? -acc.balance : acc.balance;
-
-            const periodAndFutureTransactions = transactions.filter(t =>
-                (t.accountId === acc.id || t.toAccountId === acc.id) &&
-                !t.excludeFromBalance &&
-                new Date(t.date) >= periodStart
-            );
-
-            const netChange = periodAndFutureTransactions.reduce((sum, t) => {
-                const isSource = t.accountId === acc.id;
-                const isDest = t.toAccountId === acc.id;
-
-                if (t.type === 'income' && isSource) return sum + t.amount;
-                if (t.type === 'expense' && isSource) return sum - t.amount;
-                if (t.type === 'transfer') {
-                    if (isSource) return sum - t.amount; // Outflow
-                    if (isDest) return sum + t.amount;   // Inflow
-                }
-                return sum;
-            }, 0);
-
-            balances[acc.id] = currentAssetBalance - netChange;
-        });
-        return balances;
-    }, [accounts, transactions, periodStart, getCreditCardStats]);
+    const openingBalances = useMemo(() => computeOpeningBalances(accounts, transactions, periodStart, (id, asOf) => {
+        const { billed, unbilled } = getCreditCardStats(id, asOf);
+        return billed + unbilled;
+    }), [accounts, transactions, periodStart, getCreditCardStats]);
 
     // Calculate totals
-    const { totalIncome, totalExpense, totalInvestment, manualTotalExpense, eventLogsTotalExpense, totalTransferIn, totalTransferOut, totalCreditCardPayment, totalLoanRepayment } = useMemo(() => {
-        const transTotals = periodTransactions.reduce((acc, t) => {
-            // A refund gives back money for a purchase: it lowers spending instead of counting as income
-            if (isRefund(t)) {
-                if (t.excludeFromBalance) acc.manualTotalExpense -= t.amount;
-                else acc.totalExpense -= t.amount;
-            }
-            else if (t.type === 'income') acc.totalIncome += t.amount;
-            else if (t.type === 'expense') {
-                if (t.excludeFromBalance) acc.manualTotalExpense += t.amount;
-                else acc.totalExpense += t.amount;
-            }
-            else if (isInvestment(t)) acc.totalInvestment += t.amount;
-            else if (t.type === 'transfer') {
-                acc.totalTransferIn += t.amount;
-                acc.totalTransferOut += t.amount;
+    const { totalIncome, totalExpense, totalInvestment, manualTotalExpense, logExpense, logIncome, totalTransferIn, totalTransferOut, totalCreditCardPayment, totalLoanRepayment } = useMemo(
+        () => reportTotals(periodTransactions, showEventsAndLogs ? periodEventLogs : [], accounts),
+        [periodTransactions, periodEventLogs, accounts, showEventsAndLogs]);
+    const logNet = logExpense - logIncome; // event logs: spent minus money received back
 
-                // Track credit card payments (transfers to credit accounts)
-                if (t.toAccountId) {
-                    const toAccount = accounts.find(a => a.id === t.toAccountId);
-                    if (toAccount?.type === 'credit') {
-                        acc.totalCreditCardPayment += t.amount;
-                    } else if (toAccount?.type === 'loan') {
-                        acc.totalLoanRepayment += t.amount;
-                    }
-                }
-            }
-            return acc;
-        }, { totalIncome: 0, totalExpense: 0, totalInvestment: 0, manualTotalExpense: 0, eventLogsTotalExpense: 0, totalTransferIn: 0, totalTransferOut: 0, totalCreditCardPayment: 0, totalLoanRepayment: 0 });
-
-        // Calculate event logs separately if enabled
-        if (showLogsInReport) {
-            periodEventLogs.forEach(l => {
-                if (l.type === 'expense') transTotals.eventLogsTotalExpense += l.amount;
-                else if (l.type === 'income') transTotals.totalIncome += l.amount;
-            });
-        }
-
-        return transTotals;
-    }, [periodTransactions, periodEventLogs, accounts, showLogsInReport, isInvestment]);
-
-    // Prepare chart data (Expense by Category or Account or Event) - Excluding manual
-    const chartData = useMemo(() => {
-        const itemMap = new Map<string, number>();
-        const isCategoryFiltered = selectedCategoryName !== 'all';
-        const isEventFiltered = selectedEventId !== 'all';
-
-        periodTransactions
-            .forEach(t => {
-                if (t.excludeFromBalance) return;
-
-                // Priority for key:
-                // 1. If category and event filtered -> Account
-                // 2. If only category filtered -> Account
-                // 3. If only event filtered -> Category
-                // 4. Neither -> Category
-                let key = t.category;
-                if (isCategoryFiltered) {
-                    key = accounts.find(a => a.id === t.accountId)?.name || 'Deleted account';
-                } else if (isEventFiltered) {
-                    key = t.category;
-                }
-
-                if (t.type === 'expense' || t.type === 'income') {
-                    const current = itemMap.get(key) || 0;
-                    itemMap.set(key, current + (isRefund(t) ? -t.amount : t.amount));
-                } else if (!isCategoryFiltered) {
-                    if (isInvestment(t)) {
-                        const current = itemMap.get('Investment') || 0;
-                        itemMap.set('Investment', current + t.amount);
-                    } else if (t.type === 'transfer' && t.toAccountId) {
-                        const toAccount = accounts.find(a => a.id === t.toAccountId);
-                        if (toAccount?.type === 'credit') {
-                            const current = itemMap.get('Credit Card Payment') || 0;
-                            itemMap.set('Credit Card Payment', current + t.amount);
-                        } else if (toAccount?.type === 'loan') {
-                            const current = itemMap.get('Loan Repayment') || 0;
-                            itemMap.set('Loan Repayment', current + t.amount);
-                        }
-                    }
-                }
-            });
-
-        return Array.from(itemMap.entries())
-            .map(([name, value], index) => {
-                let color = COLORS[index % COLORS.length];
-                if (!isCategoryFiltered) {
-                    if (name === 'Investment') color = '#8b5cf6';
-                    else if (name === 'Credit Card Payment') color = '#6366f1'; // Indigo-500
-                    else if (name === 'Loan Repayment') color = '#14b8a6'; // Teal-500
-                    else {
-                        const category = categories.find(c => c.name === name);
-                        if (category) color = category.color;
-                    }
-                } else {
-                    const account = accounts.find(a => a.name === name);
-                    if (account) color = account.color;
-                }
-
-                return { name, value, color };
-            })
-            .sort((a, b) => b.value - a.value);
-    }, [periodTransactions, categories, selectedCategoryName, selectedEventId, accounts, isInvestment]);
+    // Where the money went: spending by category (by account when a category is chosen). Excludes manual entries.
+    const chartData = useMemo(() => reportBreakdown(periodTransactions, accounts, categories, { byAccount: selectedCategoryName !== 'all' }),
+        [periodTransactions, accounts, categories, selectedCategoryName]);
 
     const creditCardAsOfDate = useMemo(() => {
         const today = new Date();
@@ -371,41 +177,9 @@ export function Reports() {
         return Object.values(stats).sort((a, b) => b.total - a.total);
     }, [periodTransactions, categories, accounts]);
 
-    // Prepare manual chart data
-    const manualChartData = useMemo(() => {
-        const itemMap = new Map<string, number>();
-        const isCategoryFiltered = selectedCategoryName !== 'all';
-        const isEventFiltered = selectedEventId !== 'all';
-
-        periodTransactions
-            .forEach(t => {
-                if (!t.excludeFromBalance) return;
-
-                let key = t.category;
-                if (isCategoryFiltered) {
-                    key = accounts.find(a => a.id === t.accountId)?.name || 'Deleted account';
-                } else if (isEventFiltered) {
-                    key = t.category;
-                }
-
-                const current = itemMap.get(key) || 0;
-                itemMap.set(key, current + t.amount);
-            });
-
-        return Array.from(itemMap.entries())
-            .map(([name, value], index) => {
-                let color = COLORS[index % COLORS.length];
-                if (!isCategoryFiltered) {
-                    const category = categories.find(c => c.name === name);
-                    if (category) color = category.color;
-                } else {
-                    const account = accounts.find(a => a.name === name);
-                    if (account) color = account.color;
-                }
-                return { name, value, color };
-            })
-            .sort((a, b) => b.value - a.value);
-    }, [periodTransactions, categories, selectedCategoryName, selectedEventId, accounts]);
+    // Manual entries (not in balance), same rules as the main chart
+    const manualChartData = useMemo(() => reportBreakdown(periodTransactions, accounts, categories, { manual: true, byAccount: selectedCategoryName !== 'all' }),
+        [periodTransactions, accounts, categories, selectedCategoryName]);
 
     const handleExportPDF = async () => {
         // jsPDF is large; load it only when the user exports
@@ -510,6 +284,9 @@ export function Reports() {
                         <div className="relative" ref={filterMenuRef}>
                             <button
                                 onClick={() => setIsFilterMenuOpen(!isFilterMenuOpen)}
+                                aria-label="Report options"
+                                aria-expanded={isFilterMenuOpen}
+                                title="Report options"
                                 className={cn(
                                     "p-2 rounded-xl transition-all border",
                                     isFilterMenuOpen ? "bg-gray-100 text-gray-900 border-gray-300" : "bg-white text-gray-500 border-gray-200 hover:bg-gray-50"
@@ -520,7 +297,7 @@ export function Reports() {
 
                             {isFilterMenuOpen && (
                                 <div className="absolute top-full left-0 mt-2 w-56 bg-white rounded-xl shadow-lg border border-gray-100 p-2 z-50">
-                                    <div className="text-xs font-bold text-gray-400 px-2 py-1 uppercase tracking-wider mb-1">View Options</div>
+                                    <div className="text-xs font-bold text-gray-400 px-2 py-1 uppercase tracking-wider mb-1">Show on this screen</div>
                                     <label className="flex items-center space-x-2 px-2 py-2 hover:bg-gray-50 rounded-lg cursor-pointer">
                                         <input
                                             type="checkbox"
@@ -528,7 +305,7 @@ export function Reports() {
                                             onChange={(e) => setShowCategorySummaryInReport(e.target.checked)}
                                             className="w-4 h-4 text-blue-600 rounded border-gray-300 focus:ring-blue-500"
                                         />
-                                        <span className="text-sm text-gray-700">Show Category Summary</span>
+                                        <span className="text-sm text-gray-700">Category summary</span>
                                     </label>
                                     <label className="flex items-center space-x-2 px-2 py-2 hover:bg-gray-50 rounded-lg cursor-pointer">
                                         <input
@@ -537,7 +314,25 @@ export function Reports() {
                                             onChange={(e) => setShowBudgetAndLimitsInReport(e.target.checked)}
                                             className="w-4 h-4 text-blue-600 rounded border-gray-300 focus:ring-blue-500"
                                         />
-                                        <span className="text-sm text-gray-700">Show Budget & Limits</span>
+                                        <span className="text-sm text-gray-700">Budgets & limits</span>
+                                    </label>
+                                    <label className="flex items-center space-x-2 px-2 py-2 hover:bg-gray-50 rounded-lg cursor-pointer">
+                                        <input
+                                            type="checkbox"
+                                            checked={showEventsAndLogs}
+                                            onChange={(e) => setShowEventsAndLogsInReport(e.target.checked)}
+                                            className="w-4 h-4 text-blue-600 rounded border-gray-300 focus:ring-blue-500"
+                                        />
+                                        <span className="text-sm text-gray-700">Events & trip logs</span>
+                                    </label>
+                                    <label className="flex items-center space-x-2 px-2 py-2 hover:bg-gray-50 rounded-lg cursor-pointer">
+                                        <input
+                                            type="checkbox"
+                                            checked={showManualInReport}
+                                            onChange={(e) => setShowManualInReport(e.target.checked)}
+                                            className="w-4 h-4 text-blue-600 rounded border-gray-300 focus:ring-blue-500"
+                                        />
+                                        <span className="text-sm text-gray-700">Manual entries</span>
                                     </label>
 
                                     <div className="border-t border-gray-100 my-1 pt-1">
@@ -657,15 +452,15 @@ export function Reports() {
                                 <span className="text-base font-bold text-gray-600">{formatCurrency(manualTotalExpense)}</span>
                             </div>
                         )}
-                        {showLogsInReport && eventLogsTotalExpense > 0 && (
+                        {showEventsAndLogs && logNet !== 0 && (
                             <div className="flex items-center justify-between px-5 py-4 hover:bg-gray-50 transition-colors">
                                 <div className="flex items-center space-x-3">
                                     <div className="p-2 bg-orange-50 text-orange-600 rounded-xl">
                                         <FileText size={18} />
                                     </div>
-                                    <span className="text-sm font-semibold text-gray-500">Log Expenses</span>
+                                    <span className="text-sm font-semibold text-gray-500">{logIncome > 0 ? 'Log Expenses (less money back)' : 'Log Expenses'}</span>
                                 </div>
-                                <span className="text-base font-bold text-gray-600">{formatCurrency(eventLogsTotalExpense)}</span>
+                                <span className="text-base font-bold text-gray-600">{formatCurrency(logNet)}</span>
                             </div>
                         )}
                         {totalCreditCardPayment > 0 && (
@@ -835,7 +630,7 @@ export function Reports() {
                 )}
 
                 {/* Events & Logs Section */}
-                {(showEventsInReport || showLogsInReport) && (
+                {showEventsAndLogs && (
                     <div className="bg-white rounded-3xl shadow-sm border border-gray-100 overflow-hidden">
                         <div className="px-5 py-4 border-b border-gray-50 flex justify-between items-center">
                             <h3 className="text-xs font-black text-gray-400 uppercase tracking-[0.2em]">Event/Log Performance</h3>
@@ -850,8 +645,8 @@ export function Reports() {
                             {(() => {
                                 const eventMap = new Map<string, { income: number; expense: number; name: string }>();
 
-                                // Group Event Transactions if enabled
-                                if (showEventsInReport) {
+                                // Event transactions
+                                {
                                     periodTransactions.forEach(t => {
                                         if (t.eventId) {
                                             const event = events.find(e => e.id === t.eventId);
@@ -865,8 +660,8 @@ export function Reports() {
                                     });
                                 }
 
-                                // Group Event Logs if enabled
-                                if (showLogsInReport) {
+                                // Event logs
+                                {
                                     periodEventLogs.forEach(l => {
                                         const key = l.eventId || 'standalone';
                                         const name = l.eventId

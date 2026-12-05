@@ -60,10 +60,10 @@ export function EventDetails() {
     const navigate = useNavigate();
     const { id } = useParams<{ id: string }>();
     const {
-        events, transactions, eventLogs, eventPlans, accounts, deleteEvent, deleteEventPlan, allowIndividualEventExport, activeEventId, setActiveEventId,
+        events, transactions, eventLogs, eventPlans, accounts, deleteEvent, deleteEventPlan, activeEventId, setActiveEventId,
     } = useFinanceStore(useShallow((s) => ({
         events: s.events, transactions: s.transactions, eventLogs: s.eventLogs, eventPlans: s.eventPlans, accounts: s.accounts,
-        deleteEvent: s.deleteEvent, deleteEventPlan: s.deleteEventPlan, allowIndividualEventExport: s.allowIndividualEventExport,
+        deleteEvent: s.deleteEvent, deleteEventPlan: s.deleteEventPlan,
         activeEventId: s.activeEventId, setActiveEventId: s.setActiveEventId,
     })));
     const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
@@ -113,7 +113,7 @@ export function EventDetails() {
                     <ArrowLeft size={22} />
                 </button>
                 <div className="flex gap-1">
-                    {allowIndividualEventExport && kind !== 'summary' && (
+                    {kind !== 'summary' && (
                         <button onClick={handleExportPDF} className="p-2 text-emerald-600 hover:bg-emerald-50 rounded-full" aria-label="Export to PDF" title="Export to PDF">
                             <Download size={20} />
                         </button>

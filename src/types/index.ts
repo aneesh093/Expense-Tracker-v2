@@ -207,7 +207,7 @@ export interface FinanceSettings {
     pdfIncludeAccountSummary?: boolean;
     pdfIncludeTransactions?: boolean;
     pdfIncludeEventSummary?: boolean;
-    allowIndividualEventExport?: boolean;
+    autoMonthlyReport?: boolean;
     autoBackupEnabled?: boolean;
     showInvestmentAccounts?: boolean;
     showAuditTrail?: boolean;

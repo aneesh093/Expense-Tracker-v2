@@ -14,7 +14,7 @@ const EventDetails = lazy(() => import('./pages/EventDetails').then((m) => ({ de
 const EventForm = lazy(() => import('./pages/EventForm').then((m) => ({ default: m.EventForm })));
 const LogForm = lazy(() => import('./pages/LogForm').then((m) => ({ default: m.LogForm })));
 const PlanForm = lazy(() => import('./pages/PlanForm').then((m) => ({ default: m.PlanForm })));
-const ReportSources = lazy(() => import('./pages/ReportSources').then((m) => ({ default: m.ReportSources })));
+const ReportSettings = lazy(() => import('./pages/ReportSettings').then((m) => ({ default: m.ReportSettings })));
 const Settings = lazy(() => import('./pages/Settings').then((m) => ({ default: m.Settings })));
 const AppPreferences = lazy(() => import('./pages/AppPreferences').then((m) => ({ default: m.AppPreferences })));
 const AuditTrail = lazy(() => import('./pages/AuditTrail').then((m) => ({ default: m.AuditTrail })));
@@ -66,7 +66,8 @@ export const routes: RouteObject[] = [
           { path: '/logs/edit/:id', element: <LogForm /> },
           { path: '/plans/new', element: <PlanForm /> },
           { path: '/plans/edit/:id', element: <PlanForm /> },
-          { path: '/settings/report-sources', element: <ReportSources /> },
+          { path: '/settings/reports', element: <ReportSettings /> },
+          { path: '/settings/report-sources', element: <Navigate to="/settings/reports" replace /> },
           { path: '/categories', element: <Categories /> },
           { path: '*', element: <Navigate to="/" replace /> },
         ],

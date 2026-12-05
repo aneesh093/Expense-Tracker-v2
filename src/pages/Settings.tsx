@@ -125,9 +125,9 @@ export function Settings() {
                     />
                     <SettingItem
                         icon={PieChart}
-                        title="Report Sources"
-                        description="Choose accounts included in reports"
-                        path="/settings/report-sources"
+                        title="Reports"
+                        description="What reports count, PDF contents, monthly PDF"
+                        path="/settings/reports"
                         iconBg="bg-pink-50"
                         iconColor="text-pink-600"
                     />
