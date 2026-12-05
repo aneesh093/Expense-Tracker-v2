@@ -70,7 +70,7 @@ export function computeEventTotals(
             .filter((t) => t.eventId === event.id && (t.type === 'expense' || t.type === 'income'))
             .map((t): EventEntry => ({
                 id: t.id, source: 'transaction', type: t.type as 'expense' | 'income', amount: t.amount, date: t.date,
-                title: t.note || t.category, category: t.category, hasBill: !!t.billImage,
+                title: t.note || t.category, category: t.category, hasBill: !!(t.hasBill || t.billImage),
             })),
         ...logs
             .filter((l) => l.eventId === event.id)

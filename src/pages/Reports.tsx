@@ -1,4 +1,4 @@
-import { useState, useMemo, useRef, useEffect } from 'react';
+import { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import { useFinanceStore } from '../store/useFinanceStore';
 import { useShallow } from 'zustand/react/shallow';
 import { startOfMonth, endOfMonth, isWithinInterval, format, addMonths, subMonths, startOfYear, endOfYear, addYears, subYears } from 'date-fns';
@@ -7,6 +7,7 @@ import { ChevronLeft, ChevronRight, FileDown, TrendingUp, DollarSign, ArrowDown,
 import { isRefund } from '../lib/spending';
 import { cn } from '../lib/utils';
 import { useNavigate } from 'react-router-dom';
+import type { Transaction } from '../types';
 
 const COLORS = ['#0088FE', '#00C49F', '#FFBB28', '#FF8042', '#8884d8', '#82ca9d', '#ff7300', '#387908'];
 
@@ -102,7 +103,7 @@ export function Reports() {
                 }
                 return b.amount - a.amount;
             });
-    }, [transactions, currentDate, accounts, viewMode, selectedAccountId, selectedCategoryName, selectedEventId, periodStart, periodEnd, reportSortBy, events]);
+    }, [transactions, accounts, selectedAccountId, selectedCategoryName, selectedEventId, periodStart, periodEnd, reportSortBy, events]);
 
     // Filter event logs for current period
     const periodEventLogs = useMemo(() => {
@@ -123,11 +124,11 @@ export function Reports() {
         return transactions.filter(t => isWithinInterval(new Date(t.date), { start: periodStart, end: periodEnd }));
     }, [transactions, periodStart, periodEnd]);
 
-    const isInvestment = (t: any) => {
+    const isInvestment = useCallback((t: Transaction) => {
         if (t.type !== 'transfer' || !t.toAccountId) return false;
         const toAccount = accounts.find(a => a.id === t.toAccountId);
         return toAccount?.type === 'stock' || toAccount?.type === 'mutual-fund';
-    };
+    }, [accounts]);
 
     const handlePrev = () => {
         setCurrentDate(prev => viewMode === 'monthly' ? subMonths(prev, 1) : subYears(prev, 1));
@@ -215,7 +216,7 @@ export function Reports() {
         }
 
         return transTotals;
-    }, [periodTransactions, periodEventLogs, accounts, showLogsInReport]);
+    }, [periodTransactions, periodEventLogs, accounts, showLogsInReport, isInvestment]);
 
     // Prepare chart data (Expense by Category or Account or Event) - Excluding manual
     const chartData = useMemo(() => {
@@ -278,7 +279,7 @@ export function Reports() {
                 return { name, value, color };
             })
             .sort((a, b) => b.value - a.value);
-    }, [periodTransactions, categories, selectedCategoryName, selectedEventId, accounts]);
+    }, [periodTransactions, categories, selectedCategoryName, selectedEventId, accounts, isInvestment]);
 
     const creditCardAsOfDate = useMemo(() => {
         const today = new Date();
@@ -299,7 +300,7 @@ export function Reports() {
                     unbilled: acc.unbilled + stats.unbilled
                 };
             }, { billed: 0, unbilled: 0 });
-    }, [accounts, transactions, getCreditCardStats, creditCardAsOfDate]);
+    }, [accounts, transactions, getCreditCardStats, creditCardAsOfDate]); // eslint-disable-line react-hooks/exhaustive-deps -- card stats change with transactions
 
     // Calculate overall per-category spending (for summary list)
     const categorySummary = useMemo(() => {

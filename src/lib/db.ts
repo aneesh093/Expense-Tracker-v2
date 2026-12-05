@@ -6,8 +6,8 @@ import { withOpening } from './ledger';
 export const CLOUD_URL: string = import.meta.env.VITE_DEXIE_CLOUD_URL ?? 'https://zb7e1snxo.dexie.cloud';
 
 /** The app's own tables. Sync adds internal ones (login tokens etc.) that must never end up in a backup. */
-export const DATA_TABLES = ['accounts', 'transactions', 'categories', 'events', 'mandates', 'auditTrails', 'investmentLogs', 'eventLogs', 'eventPlans', 'settings'];
-import { type Account, type Transaction, type Category, type Event, type Mandate, type AuditTrail, type InvestmentLog, type EventLog, type EventPlan } from '../types';
+export const DATA_TABLES = ['accounts', 'transactions', 'categories', 'events', 'mandates', 'auditTrails', 'investmentLogs', 'eventLogs', 'eventPlans', 'settings', 'bills'];
+import { type Account, type Transaction, type Category, type Event, type Mandate, type AuditTrail, type InvestmentLog, type EventLog, type EventPlan, type Bill } from '../types';
 
 export class FinanceDatabase extends Dexie {
     accounts!: Table<Account, string>;
@@ -19,6 +19,7 @@ export class FinanceDatabase extends Dexie {
     investmentLogs!: Table<InvestmentLog, string>;
     eventLogs!: Table<EventLog, string>;
     eventPlans!: Table<EventPlan, string>;
+    bills!: Table<Bill, string>;
     settings!: Table<{ id: string; value: string }, string>;
 
     constructor() {
@@ -108,6 +109,9 @@ export class FinanceDatabase extends Dexie {
         // Version 10: same tables; lets the sync add-on create its own
         this.version(10).stores({});
 
+        // Version 11: bill photos in their own table (keyed by transaction id)
+        this.version(11).stores({ bills: 'id' });
+
         if (CLOUD_URL) {
             this.cloud.configure({
                 databaseUrl: CLOUD_URL,
@@ -119,6 +123,20 @@ export class FinanceDatabase extends Dexie {
 }
 
 export const db = new FinanceDatabase();
+
+/**
+ * Move bill photos out of transactions into the bills table. Runs at start-up and after a restore,
+ * as ordinary changes, so with sync on the move also reaches the cloud and other devices.
+ */
+export async function moveBillImagesOut() {
+    await db.transaction('rw', db.transactions, db.bills, async () => {
+        const withImages = await db.transactions.filter((t) => !!t.billImage).toArray();
+        if (!withImages.length) return;
+        await db.bills.bulkPut(withImages.map((t) => ({ id: t.id, image: t.billImage! })));
+        // eslint-disable-next-line @typescript-eslint/no-unused-vars
+        await db.transactions.bulkPut(withImages.map(({ billImage, ...t }) => ({ ...t, hasBill: true })));
+    });
+}
 
 /** Give accounts saved by older versions an opening balance, keeping the balance they show today. */
 export async function convertLegacyAccounts() {

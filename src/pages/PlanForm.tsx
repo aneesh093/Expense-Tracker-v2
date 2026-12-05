@@ -27,6 +27,7 @@ export function PlanForm() {
             const plan = eventPlans.find(p => p.id === id);
             if (plan) {
                 loadedIdRef.current = id;
+                // eslint-disable-next-line react-hooks/set-state-in-effect -- load the saved plan once it arrives from the database
                 setAmount(plan.amount.toString());
                 setDescription(plan.description);
                 setSelectedEventId(plan.eventId);

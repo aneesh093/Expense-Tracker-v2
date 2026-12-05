@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useFinanceStore } from '../store/useFinanceStore';
 import { isRefund } from '../lib/spending';
+import type { Transaction } from '../types';
 import { endOfMonth, format, isSameDay, startOfMonth } from 'date-fns';
 
 export function useAutoReport() {
@@ -84,7 +85,7 @@ export function useAutoReport() {
                         // Let's print it anyway so they know it worked.
                     }
 
-                    const isInvestment = (t: any) => {
+                    const isInvestment = (t: Transaction) => {
                         if (t.type !== 'transfer' || !t.toAccountId) return false;
                         const toAccount = accounts.find(a => a.id === t.toAccountId);
                         return toAccount?.type === 'stock' || toAccount?.type === 'mutual-fund';

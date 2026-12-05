@@ -1,8 +1,9 @@
 import { create } from 'zustand';
 import { liveQuery } from 'dexie';
 import * as security from '../lib/security';
-import { type Account, type AccountType, type AccountOrderMode, type Transaction, type Category, type Event, type Mandate, type AuditTrail, type InvestmentLog, type EventLog, type EventPlan, type FinanceSettings } from '../types';
-import { db, dbHelpers, migrateFromLocalStorage, convertLegacyAccounts } from '../lib/db';
+import { type Account, type AccountType, type AccountOrderMode, type Transaction, type Category, type Event, type Mandate, type AuditTrail, type InvestmentLog, type EventLog, type EventPlan, type FinanceSettings, type Bill } from '../types';
+import { db, dbHelpers, migrateFromLocalStorage, convertLegacyAccounts, moveBillImagesOut } from '../lib/db';
+import { splitBill } from '../lib/bills';
 import { readSharedSettings, saveSetting, adoptSharedSettings, restoreSettings, DEFAULT_TYPE_ORDER } from '../lib/settings';
 import { computeCreditCardStats, type CreditCardStats } from '../lib/creditCard';
 import { getLocalYYYYMMDD, clampDayToMonth, getNextMandateExecutionDateStr, isMandateDue, mandatePaymentId, mandateTransaction } from '../lib/mandateDates';
@@ -58,7 +59,7 @@ interface FinanceState {
     setActiveEventId: (id: string | null) => void;
     showNotice: (kind: 'error' | 'info', message: string, action?: NoticeAction) => void;
     // Put back a transaction that was just deleted (Undo)
-    restoreTransaction: (transaction: Transaction) => TxResult;
+    restoreTransaction: (transaction: Transaction, billImage?: string) => TxResult;
     dismissNotice: () => void;
     hasPasscode: boolean;
     useBiometrics: boolean; // a fingerprint/face passkey exists on this device
@@ -112,7 +113,7 @@ interface FinanceState {
 
     getCreditCardStats: (accountId: string, asOfDate?: Date) => { unbilled: number; billed: number; totalDue: number };
 
-    importData: (data: { accounts: Account[], transactions: Transaction[], categories: Category[], events?: Event[], mandates?: Mandate[], auditTrails?: AuditTrail[], investmentLogs?: InvestmentLog[], eventLogs?: EventLog[], eventPlans?: EventPlan[], settings?: FinanceSettings }) => Promise<void>;
+    importData: (data: { accounts: Account[], transactions: Transaction[], categories: Category[], events?: Event[], mandates?: Mandate[], auditTrails?: AuditTrail[], investmentLogs?: InvestmentLog[], eventLogs?: EventLog[], eventPlans?: EventPlan[], bills?: Bill[], settings?: FinanceSettings }) => Promise<void>;
 
     // Mandates
     mandates: Mandate[];
@@ -189,6 +190,8 @@ function commitLedgerChange(
         changedAccounts: Account[];
         putTransactions?: Transaction[];
         deleteTransactionIds?: string[];
+        putBills?: Bill[];
+        deleteBillIds?: string[];
     }
 ) {
     const before = get();
@@ -200,8 +203,10 @@ function commitLedgerChange(
         auditTrails: [change.audit, ...before.auditTrails],
     });
 
-    db.transaction('rw', [db.transactions, db.accounts, db.auditTrails], async () => {
+    db.transaction('rw', [db.transactions, db.accounts, db.auditTrails, db.bills], async () => {
         if (change.putTransactions?.length) await db.transactions.bulkPut(change.putTransactions);
+        if (change.putBills?.length) await db.bills.bulkPut(change.putBills);
+        if (change.deleteBillIds?.length) await db.bills.bulkDelete(change.deleteBillIds);
         if (change.deleteTransactionIds?.length) await db.transactions.bulkDelete(change.deleteTransactionIds);
         // Balances are calculated from the transactions; this stored copy is only for older versions and
         // backups. Writing just this field can't undo a rename or section made on another device.
@@ -372,6 +377,7 @@ export const useFinanceStore = create<FinanceState>()((set, get) => ({
 
             await security.upgradeLegacyPasscode();
             await convertLegacyAccounts();
+            await moveBillImagesOut();
             await followDatabase(set, get);
 
             set({ isInitialized: true, isLocked: security.hasPasscode(), hasPasscode: security.hasPasscode() });
@@ -507,6 +513,7 @@ export const useFinanceStore = create<FinanceState>()((set, get) => ({
         db.transaction('rw', [db.accounts, db.transactions, db.mandates, db.investmentLogs], async () => {
             await db.accounts.delete(id);
             await db.transactions.bulkDelete([...removedIds]);
+            await db.bills.bulkDelete([...removedIds]);
             await db.mandates.bulkDelete(orphanMandates.map((m) => m.id));
             await db.investmentLogs.where('accountId').equals(id).delete();
         }).catch((error) => {
@@ -515,7 +522,8 @@ export const useFinanceStore = create<FinanceState>()((set, get) => ({
         });
     },
 
-    addTransaction: (transaction) => {
+    addTransaction: (incoming) => {
+        const { transaction, bill } = splitBill(incoming);
         const state = get();
         const check = validateTransaction(state.accounts, transaction);
         if (!check.ok) return check;
@@ -527,11 +535,14 @@ export const useFinanceStore = create<FinanceState>()((set, get) => ({
             audit: makeAudit('create', transaction.id, undefined, transaction),
             changedAccounts: changedAccounts(state.accounts, accounts),
             putTransactions: [transaction],
+            putBills: bill ? [bill] : undefined,
         });
         return ok();
     },
 
-    editTransaction: (id, updatedTransaction) => {
+    editTransaction: (id, incoming) => {
+        // The form sends the photo it shows; none means there's no photo (any stored one is removed)
+        const { transaction: updatedTransaction, bill } = splitBill(incoming);
         const state = get();
         const oldTransaction = state.transactions.find((t) => t.id === id);
         if (!oldTransaction) return fail('This transaction no longer exists.');
@@ -548,6 +559,8 @@ export const useFinanceStore = create<FinanceState>()((set, get) => ({
             audit: makeAudit('update', id, oldTransaction, updatedTransaction),
             changedAccounts: changedAccounts(state.accounts, accounts),
             putTransactions: [updatedTransaction],
+            putBills: bill ? [bill] : undefined,
+            deleteBillIds: !bill && (oldTransaction.hasBill || oldTransaction.billImage) ? [id] : undefined,
         });
         return ok();
     },
@@ -564,11 +577,13 @@ export const useFinanceStore = create<FinanceState>()((set, get) => ({
             audit: makeAudit('delete', id, transaction),
             changedAccounts: changedAccounts(state.accounts, accounts),
             deleteTransactionIds: [id],
+            deleteBillIds: [id],
         });
         return ok();
     },
 
-    restoreTransaction: (transaction) => {
+    restoreTransaction: (deleted, billImage) => {
+        const { transaction, bill } = splitBill(billImage ? { ...deleted, billImage } : { ...deleted, hasBill: false });
         const state = get();
         if (state.transactions.some((t) => t.id === transaction.id)) return ok(); // already back
         // No balance check: this only puts back exactly what was there a moment ago
@@ -579,6 +594,7 @@ export const useFinanceStore = create<FinanceState>()((set, get) => ({
             audit: { ...makeAudit('create', transaction.id, undefined, transaction), note: 'Restored with Undo' },
             changedAccounts: changedAccounts(state.accounts, accounts),
             putTransactions: [transaction],
+            putBills: bill ? [bill] : undefined,
         });
         return ok();
     },
@@ -695,7 +711,7 @@ export const useFinanceStore = create<FinanceState>()((set, get) => ({
         return result;
     },
 
-    importData: async (data: { accounts: Account[], transactions: Transaction[], categories: Category[], events?: Event[], mandates?: Mandate[], auditTrails?: AuditTrail[], investmentLogs?: InvestmentLog[], eventLogs?: EventLog[], eventPlans?: EventPlan[], settings?: FinanceSettings }) => {
+    importData: async (data: { accounts: Account[], transactions: Transaction[], categories: Category[], events?: Event[], mandates?: Mandate[], auditTrails?: AuditTrail[], investmentLogs?: InvestmentLog[], eventLogs?: EventLog[], eventPlans?: EventPlan[], bills?: Bill[], settings?: FinanceSettings }) => {
         try {
             // Old backups have no opening balances: work them out so the restored balances stay the same
             // Drop sync ownership marks, so a backup can be restored under any sign-in
@@ -706,7 +722,7 @@ export const useFinanceStore = create<FinanceState>()((set, get) => ({
             const accounts = (data.accounts ?? []).map((a) => a.openingBalance === undefined ? withOpening(a, data.transactions ?? []) : a);
             // Replace everything inside one IndexedDB transaction: if any write fails,
             // nothing is cleared and the existing data stays intact. The store follows by itself.
-            const tables = [db.accounts, db.transactions, db.categories, db.events, db.mandates, db.auditTrails, db.investmentLogs, db.eventLogs, db.eventPlans];
+            const tables = [db.accounts, db.transactions, db.categories, db.events, db.mandates, db.auditTrails, db.investmentLogs, db.eventLogs, db.eventPlans, db.bills];
             await db.transaction('rw', tables, async () => {
                 await Promise.all(tables.map((t) => t.clear()));
                 await db.accounts.bulkPut(accounts);
@@ -718,7 +734,9 @@ export const useFinanceStore = create<FinanceState>()((set, get) => ({
                 await db.investmentLogs.bulkPut(data.investmentLogs ?? []);
                 await db.eventLogs.bulkPut(data.eventLogs ?? []);
                 await db.eventPlans.bulkPut(data.eventPlans ?? []);
+                await db.bills.bulkPut(data.bills ?? []);
             });
+            await moveBillImagesOut(); // older backups keep photos inside transactions
 
             if (data.settings) {
                 restoreSettings(data.settings);
@@ -866,7 +884,7 @@ export const useFinanceStore = create<FinanceState>()((set, get) => ({
 
     reorderList: (type, newOrderIds) => {
         const state = get();
-        const items = state[type] as any[];
+        const items = state[type] as { id: string; order?: number }[];
 
         // Create a map for O(1) lookups
         const idToOrder = new Map<string, number>();
@@ -886,7 +904,7 @@ export const useFinanceStore = create<FinanceState>()((set, get) => ({
             return item;
         });
 
-        set({ [type]: updatedItems } as any);
+        set({ [type]: updatedItems } as Partial<FinanceState>);
 
         // Update DB
         newOrderIds.forEach((id, index) => {

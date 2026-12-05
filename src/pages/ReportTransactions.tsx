@@ -1,4 +1,5 @@
 import { useMemo, useState, useEffect } from 'react';
+import { hasBillPhoto } from '../lib/bills';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useFinanceStore } from '../store/useFinanceStore';
 import { useShallow } from 'zustand/react/shallow';
@@ -184,7 +185,7 @@ export function ReportTransactions() {
             }
             return b.amount - a.amount;
         });
-    }, [transactions, eventLogs, accounts, customStart, customEnd, filter, selectedCategory, selectedAccountId, selectedEventId, reportSortBy]);
+    }, [transactions, eventLogs, accounts, events, customStart, customEnd, filter, selectedCategory, selectedAccountId, selectedEventId, reportSortBy]);
 
     const formatCurrency = (amount: number) => {
         return new Intl.NumberFormat('en-IN', {
@@ -311,7 +312,7 @@ export function ReportTransactions() {
                         const isLog = item.itemType === 'log';
 
                         if (isLog) {
-                            const l = item as any; // Cast to access log properties
+                            const l = item;
                             const event = events.find(e => e.id === l.eventId);
 
                             return (
@@ -346,7 +347,7 @@ export function ReportTransactions() {
                             );
                         }
 
-                        const t = item as any;
+                        const t = item;
                         return (
                             <div
                                 key={t.id}
@@ -364,7 +365,7 @@ export function ReportTransactions() {
                                     <div className="min-w-0">
                                         <p className="font-semibold text-gray-900 text-sm truncate flex items-center gap-1.5">
                                             {t.note || t.category}
-                                            {t.billImage && (
+                                            {hasBillPhoto(t) && (
                                                 <span title="Bill Attached" className="text-blue-500 shrink-0 inline-flex items-center">
                                                     <Paperclip size={12} className="stroke-[2.5]" />
                                                 </span>

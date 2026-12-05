@@ -8,7 +8,7 @@ import {
     TouchSensor,
     useSensor,
     useSensors,
-    type DragEndEvent
+    type DragEndEvent,
 } from '@dnd-kit/core';
 import {
     arrayMove,
@@ -40,7 +40,8 @@ import {
     ArrowUpAZ,
     ArrowDownWideNarrow,
     ArrowUpNarrowWide,
-    SlidersHorizontal
+    SlidersHorizontal,
+    type LucideIcon,
 } from 'lucide-react';
 import { useFinanceStore, DEFAULT_ACCOUNT_TYPE_ORDER } from '../store/useFinanceStore';
 import { useShallow } from 'zustand/react/shallow';
@@ -153,6 +154,9 @@ function SortableAccountRow({ account, getTypeIcon, formatCurrency }: SortableAc
     );
 }
 
+const bankingTypes: AccountType[] = ['savings', 'credit', 'cash', 'fixed-deposit', 'online-wallet', 'loan', 'other'];
+const investmentTypes: AccountType[] = ['stock', 'mutual-fund', 'land', 'insurance', 'other'];
+
 export function AccountOrderSettings() {
     const navigate = useNavigate();
     const {
@@ -177,8 +181,6 @@ export function AccountOrderSettings() {
     const isInvestment = (type: AccountType) =>
         type === 'stock' || type === 'mutual-fund' || type === 'land' || type === 'insurance' || type === 'other';
 
-    const bankingTypes: AccountType[] = ['savings', 'credit', 'cash', 'fixed-deposit', 'online-wallet', 'loan', 'other'];
-    const investmentTypes: AccountType[] = ['stock', 'mutual-fund', 'land', 'insurance', 'other'];
 
     // Sorted types for the current group tab based on accountTypeOrder
     const currentTypesInOrder = useMemo(() => {
@@ -284,7 +286,7 @@ export function AccountOrderSettings() {
         setAccountTypeOrder(DEFAULT_ACCOUNT_TYPE_ORDER);
     };
 
-    const sortingOptions: { mode: AccountOrderMode; label: string; icon: any; description: string }[] = [
+    const sortingOptions: { mode: AccountOrderMode; label: string; icon: LucideIcon; description: string }[] = [
         {
             mode: 'custom',
             label: 'Custom Order',

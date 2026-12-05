@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { hasBillPhoto } from '../lib/bills';
 import { useNavigate } from 'react-router-dom';
 import { useShallow } from 'zustand/react/shallow';
 import { format } from 'date-fns';
@@ -158,7 +159,7 @@ export function Activity() {
                                         <span className="min-w-0 flex-1">
                                             <span className="flex items-center gap-1.5 text-sm font-semibold text-gray-900">
                                                 <span className="truncate">{t.note || t.category}</span>
-                                                {t.billImage && <Paperclip size={12} className="text-blue-500 shrink-0" />}
+                                                {hasBillPhoto(t) && <Paperclip size={12} className="text-blue-500 shrink-0" />}
                                                 {refund && <span className="text-[9px] font-bold uppercase text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded shrink-0">Refund</span>}
                                                 {t.excludeFromBalance && <span className="text-[9px] font-bold uppercase text-gray-500 bg-gray-100 px-1.5 py-0.5 rounded shrink-0">Manual</span>}
                                             </span>

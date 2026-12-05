@@ -1,5 +1,9 @@
 import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import autoTable, { type CellHookData, type RowInput, type Styles } from 'jspdf-autotable';
+
+type CellStyles = Partial<Styles>;
+/** Where the last table drawn on the page ends (set by jspdf-autotable). */
+const lastTableY = (doc: jsPDF) => (doc as jsPDF & { lastAutoTable: { finalY: number } }).lastAutoTable.finalY;
 import { format } from 'date-fns';
 import type { Transaction, Account, Category, Event, EventLog, EventPlan } from '../types';
 
@@ -254,8 +258,8 @@ export const generateReportPDF = (data: ReportData) => {
                     initialAmount.toLocaleString('en-IN'),
                     income > 0 ? income.toLocaleString('en-IN') : '-',
                     expense > 0 ? expense.toLocaleString('en-IN') : '-',
-                    { content: transfers !== 0 ? transfers.toLocaleString('en-IN') : '-', styles: { textColor: [67, 56, 202] } as any },
-                    { content: balance.toLocaleString('en-IN'), styles: { textColor: balance >= 0 ? [22, 101, 52] : [153, 27, 27], fontStyle: 'bold' } as any }
+                    { content: transfers !== 0 ? transfers.toLocaleString('en-IN') : '-', styles: { textColor: [67, 56, 202] } as CellStyles },
+                    { content: balance.toLocaleString('en-IN'), styles: { textColor: balance >= 0 ? [22, 101, 52] : [153, 27, 27], fontStyle: 'bold' } as CellStyles }
                 ];
             });
 
@@ -267,17 +271,17 @@ export const generateReportPDF = (data: ReportData) => {
             const totalBalance = groupSummaryBody.reduce((sum, row) => sum + (typeof row[5] === 'object' ? parseFloat(row[5].content.replace(/,/g, '')) : 0), 0);
 
             groupSummaryBody.push([
-                { content: 'TOTAL', styles: { fontStyle: 'bold' } as any },
-                { content: totalInitial.toLocaleString('en-IN'), styles: { fontStyle: 'bold' } as any },
-                { content: totalIncome.toLocaleString('en-IN'), styles: { fontStyle: 'bold' } as any },
-                { content: totalExpense.toLocaleString('en-IN'), styles: { fontStyle: 'bold' } as any },
-                { content: totalTransfers.toLocaleString('en-IN'), styles: { fontStyle: 'bold', textColor: [67, 56, 202] } as any },
-                { content: totalBalance.toLocaleString('en-IN'), styles: { fontStyle: 'bold', textColor: totalBalance >= 0 ? [22, 101, 52] : [153, 27, 27] } as any }
+                { content: 'TOTAL', styles: { fontStyle: 'bold' } as CellStyles },
+                { content: totalInitial.toLocaleString('en-IN'), styles: { fontStyle: 'bold' } as CellStyles },
+                { content: totalIncome.toLocaleString('en-IN'), styles: { fontStyle: 'bold' } as CellStyles },
+                { content: totalExpense.toLocaleString('en-IN'), styles: { fontStyle: 'bold' } as CellStyles },
+                { content: totalTransfers.toLocaleString('en-IN'), styles: { fontStyle: 'bold', textColor: [67, 56, 202] } as CellStyles },
+                { content: totalBalance.toLocaleString('en-IN'), styles: { fontStyle: 'bold', textColor: totalBalance >= 0 ? [22, 101, 52] : [153, 27, 27] } as CellStyles }
             ]);
 
             autoTable(doc, {
                 head: [['Account', 'Initial Amount', 'Income', 'Expense', 'Transfer', 'Balance']],
-                body: groupSummaryBody as any,
+                body: groupSummaryBody as RowInput[],
                 startY: currentY,
                 theme: 'grid',
                 styles: { fontSize: 8 },
@@ -292,8 +296,7 @@ export const generateReportPDF = (data: ReportData) => {
                 }
             });
 
-            // @ts-ignore
-            currentY = doc.lastAutoTable.finalY + 10;
+            currentY = lastTableY(doc) + 10;
         });
     }
 
@@ -434,14 +437,14 @@ export const generateReportPDF = (data: ReportData) => {
                         styles: {
                             textColor: item.net >= 0 ? [22, 101, 52] : [220, 38, 38],
                             fontStyle: 'bold'
-                        } as any
+                        } as CellStyles
                     }
                 ];
             });
 
             autoTable(doc, {
                 head: [['Event Name', 'Total Income', 'Total Expense', 'Net Impact']],
-                body: summaryTableBody as any,
+                body: summaryTableBody as RowInput[],
                 startY: currentY,
                 theme: 'grid',
                 styles: { fontSize: 9, cellPadding: 4 },
@@ -455,8 +458,7 @@ export const generateReportPDF = (data: ReportData) => {
                 alternateRowStyles: { fillColor: [249, 250, 251] }
             });
 
-            // @ts-ignore
-            currentY = doc.lastAutoTable.finalY + 10;
+            currentY = lastTableY(doc) + 10;
         }
     }
 
@@ -510,8 +512,7 @@ export const generateReportPDF = (data: ReportData) => {
             }
         });
 
-        // @ts-ignore
-        currentY = doc.lastAutoTable.finalY + 10;
+        currentY = lastTableY(doc) + 10;
     }
 
     // Stop here if detailed transactions are excluded
@@ -628,7 +629,7 @@ export const generateReportPDF = (data: ReportData) => {
             theme: 'grid',
             styles: { fontSize: 8 },
             headStyles: { fillColor: [66, 66, 66] },
-            didParseCell: (cellData: any) => {
+            didParseCell: (cellData: CellHookData) => {
                 if (cellData.section === 'body') {
                     const type = cellData.row.cells[1].raw as string;
                     if (type.includes('TRANSFER')) {
@@ -648,8 +649,7 @@ export const generateReportPDF = (data: ReportData) => {
             }
         });
 
-        // @ts-ignore - finalY exists on lastAutoTable
-        tableStartY = doc.lastAutoTable.finalY + 10;
+        tableStartY = lastTableY(doc) + 10;
 
         // Display Account Sum
         const stats = accountTransactions.reduce((acc, t) => {
@@ -771,8 +771,7 @@ export const generateReportPDF = (data: ReportData) => {
                 }
             });
 
-            // @ts-ignore
-            tableStartY = doc.lastAutoTable.finalY + 10;
+            tableStartY = lastTableY(doc) + 10;
         } else {
             tableStartY = manualY;
         }
@@ -837,7 +836,7 @@ export const generateReportPDF = (data: ReportData) => {
             });
 
             sortedEvents.forEach(([eventId]) => {
-                let event = data.events.find(e => e.id === eventId);
+                const event = data.events.find(e => e.id === eventId);
                 let eventName = '';
                 let isActive = false;
 
@@ -897,7 +896,7 @@ export const generateReportPDF = (data: ReportData) => {
                     theme: 'grid',
                     styles: { fontSize: 8 },
                     headStyles: { fillColor: [44, 44, 44] },
-                    didParseCell: (cellData: any) => {
+                    didParseCell: (cellData: CellHookData) => {
                         if (cellData.section === 'body') {
                             const rowIndex = cellData.row.index;
                             const item = eventItems[rowIndex];
@@ -925,8 +924,7 @@ export const generateReportPDF = (data: ReportData) => {
                     }
                 });
 
-                // @ts-ignore
-                tableStartY = doc.lastAutoTable.finalY;
+                tableStartY = lastTableY(doc);
 
                 // Event Summary
                 const eventSum = [
@@ -1097,7 +1095,7 @@ export const generateEventPDF = (
             theme: 'grid',
             styles: { fontSize: 8, cellPadding: 3 },
             headStyles: { fillColor: [59, 130, 246] }, // Blue 500
-            didParseCell: (cellData: any) => {
+            didParseCell: (cellData: CellHookData) => {
                 if (cellData.section === 'body') {
                     const rowIndex = cellData.row.index;
                     const t = transactions[rowIndex];
@@ -1120,8 +1118,7 @@ export const generateEventPDF = (
             }
         });
 
-        // @ts-ignore
-        currentY = doc.lastAutoTable.finalY + 12;
+        currentY = lastTableY(doc) + 12;
     }
 
     // Render Table 2: Custom/Offline Logs if any
@@ -1151,7 +1148,7 @@ export const generateEventPDF = (
             theme: 'grid',
             styles: { fontSize: 8, cellPadding: 3 },
             headStyles: { fillColor: [249, 115, 22] }, // Orange 500
-            didParseCell: (cellData: any) => {
+            didParseCell: (cellData: CellHookData) => {
                 if (cellData.section === 'body') {
                     const rowIndex = cellData.row.index;
                     const log = eventLogs[rowIndex];
@@ -1170,8 +1167,7 @@ export const generateEventPDF = (
             }
         });
 
-        // @ts-ignore
-        currentY = doc.lastAutoTable.finalY + 12;
+        currentY = lastTableY(doc) + 12;
     }
 
     // Render Table 3: Plans if any
