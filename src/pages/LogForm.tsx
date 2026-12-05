@@ -38,6 +38,7 @@ export function LogForm() {
         if (id && loadedIdRef.current === id) return;
         const eventIdParam = searchParams.get('eventId');
         if (eventIdParam) {
+            // eslint-disable-next-line react-hooks/set-state-in-effect -- load the saved log or link defaults once
             setSelectedEventId(eventIdParam);
         }
 

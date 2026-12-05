@@ -1,4 +1,4 @@
-import { DndContext, closestCenter, KeyboardSensor, PointerSensor, useSensor, useSensors, TouchSensor } from '@dnd-kit/core';
+import { DndContext, closestCenter, KeyboardSensor, PointerSensor, useSensor, useSensors, TouchSensor, type DragEndEvent } from '@dnd-kit/core';
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { SortableAccountItem } from '../components/SortableAccountItem';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -70,14 +70,9 @@ export function Accounts() {
     const [logsRequired, setLogsRequired] = useState(false);
     const [sections, setSections] = useState<{ id: string; name: string; amount: number }[]>([]);
 
-    const [activeTab, setActiveTab] = useState<'banking' | 'investments'>('banking');
-
-    // Reset active tab if investments are hidden
-    useEffect(() => {
-        if (!showInvestmentAccounts && activeTab === 'investments') {
-            setActiveTab('banking');
-        }
-    }, [showInvestmentAccounts, activeTab]);
+    const [chosenTab, setActiveTab] = useState<'banking' | 'investments'>('banking');
+    // Investments tab falls back to banking while investment accounts are hidden
+    const activeTab = showInvestmentAccounts ? chosenTab : 'banking';
 
     const [formGroup, setFormGroup] = useState<'banking' | 'investment'>('banking');
 
@@ -212,10 +207,10 @@ export function Accounts() {
         });
     }, [accountOrderMode, getAccountSortBalance]);
 
-    const handleDragEnd = React.useCallback((event: any) => {
+    const handleDragEnd = React.useCallback((event: DragEndEvent) => {
         const { active, over } = event;
 
-        if (active.id !== over.id) {
+        if (over && active.id !== over.id) {
             const activeAccount = accounts.find(a => a.id === active.id);
             const overAccount = accounts.find(a => a.id === over.id);
 
@@ -441,6 +436,7 @@ export function Accounts() {
         if (editId && accounts.length > 0 && !isAdding) {
             const accountToEdit = accounts.find(a => a.id === editId);
             if (accountToEdit) {
+                // eslint-disable-next-line react-hooks/set-state-in-effect -- open the edit sheet a link asked for
                 handleEdit(accountToEdit);
                 // Clear the parameter so it doesn't re-trigger
                 setSearchParams(params => {
@@ -450,7 +446,7 @@ export function Accounts() {
                 }, { replace: true });
             }
         }
-    }, [searchParams, accounts.length, isAdding, handleEdit, setSearchParams]);
+    }, [searchParams, accounts, isAdding, handleEdit, setSearchParams]);
 
     const cancelSelectMode = () => {
         setIsSelectMode(false);

@@ -23,6 +23,7 @@ export function SortableCategoryItem({ category, deleteCategory, updateCategory 
 
     useEffect(() => {
         if (isEditing) return; // a live update must not overwrite what's being typed
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- pick up changes synced from other devices while not editing
         setEditName(category.name);
         setEditColor(category.color);
         setEditLimit(category.limit?.toString() || '');

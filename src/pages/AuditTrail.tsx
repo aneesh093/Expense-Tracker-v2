@@ -77,7 +77,7 @@ export function AuditTrail() {
                                 {log.action === 'update' && (() => {
                                     const HIDDEN_FIELDS = new Set(['id', 'eventId', 'updatedAt', 'createdAt', 'excludeFromBalance', 'isBillPayment', 'isAdjustment']);
 
-                                    const formatValue = (val: any, field: string): string => {
+                                    const formatValue = (val: unknown, field: string): string => {
                                         if (val === null || val === undefined || val === '') return 'None';
                                         if (field === 'accountId' || field === 'toAccountId') return getAccountName(String(val));
                                         if (field === 'amount') return `₹${Number(val).toLocaleString('en-IN')}`;

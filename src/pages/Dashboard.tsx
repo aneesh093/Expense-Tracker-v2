@@ -1,4 +1,5 @@
 import { useNavigate } from 'react-router-dom';
+import { hasBillPhoto } from '../lib/bills';
 import { useMemo, useState } from 'react';
 import { useFinanceStore } from '../store/useFinanceStore';
 import { useShallow } from 'zustand/react/shallow';
@@ -87,7 +88,7 @@ export function Dashboard() {
 
             return sum + acc.balance;
         }, 0);
-    }, [accounts, transactions, hiddenAccountTypes, getCreditCardStats]);
+    }, [accounts, transactions, hiddenAccountTypes, getCreditCardStats]); // eslint-disable-line react-hooks/exhaustive-deps -- card stats change with transactions
 
     const cardsDue = useMemo(
         () => cardsDueSoon(accounts, (id) => getCreditCardStats(id).billed),
@@ -590,7 +591,7 @@ export function Dashboard() {
                                                     ? `Transfer: ${fromAccount?.name || 'Deleted account'} -> ${toAccount?.name || 'Deleted account'}`
                                                     : (t.note || t.category)
                                                 }
-                                                {!isTransfer && t.billImage && (
+                                                {!isTransfer && hasBillPhoto(t) && (
                                                     <span title="Bill Attached" className="text-blue-500 shrink-0 inline-flex items-center">
                                                         <Paperclip size={12} className="stroke-[2.5]" />
                                                     </span>

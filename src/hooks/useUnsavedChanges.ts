@@ -1,4 +1,4 @@
-import { useEffect, useCallback, useRef } from 'react';
+import { useEffect, useCallback, useLayoutEffect, useRef } from 'react';
 import { useBlocker, type BlockerFunction } from 'react-router-dom';
 
 /**
@@ -19,7 +19,9 @@ export function useUnsavedChanges(
     // Use a ref so the blocker callback always reads the latest value synchronously,
     // avoiding stale closure issues when state updates (e.g. setIsSaved) are batched
     const hasChangesRef = useRef(hasUnsavedChanges);
-    hasChangesRef.current = hasUnsavedChanges;
+    useLayoutEffect(() => {
+        hasChangesRef.current = hasUnsavedChanges;
+    }, [hasUnsavedChanges]);
 
     const shouldBlock = useCallback<BlockerFunction>(
         ({ currentLocation, nextLocation }) => {

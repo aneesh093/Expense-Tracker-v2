@@ -77,7 +77,14 @@ export interface Transaction {
     isRefund?: boolean; // Income that gives back money for an earlier purchase; its category is an EXPENSE category
     sectionId?: string; // Optional subsection of the source account
     toSectionId?: string; // Optional subsection of the destination account (transfers)
-    billImage?: string; // Base64 string of the attached bill
+    billImage?: string; // Older versions kept the photo here; it now lives in the bills table
+    hasBill?: boolean;  // a photo is stored in the bills table under this transaction's id
+}
+
+/** A bill photo, stored apart from its transaction (same id) so lists don't load every image. */
+export interface Bill {
+    id: string;    // the transaction's id
+    image: string; // data URL
 }
 
 export interface Category {
@@ -149,8 +156,11 @@ export interface AuditTrail {
     entityType: 'transaction' | 'investment-log' | 'account';
     entityId: string;
     details: {
+        // Snapshots of whatever changed (a transaction, account or log) as it was then; older entries vary in shape
+        /* eslint-disable @typescript-eslint/no-explicit-any */
         previous?: any;
         current?: any;
+        /* eslint-enable @typescript-eslint/no-explicit-any */
     };
     note?: string;
 }

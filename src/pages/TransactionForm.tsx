@@ -5,6 +5,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { type Transaction, type TransactionType } from '../types';
 import { ArrowLeft, ChevronDown, Check, Trash2, Copy } from 'lucide-react';
 import { recentChoices } from '../lib/quickEntry';
+import { db } from '../lib/db';
 import { cn, generateId, formatCurrency } from '../lib/utils';
 import { useUnsavedChanges } from '../hooks/useUnsavedChanges';
 import { shrinkImage } from '../lib/image';
@@ -47,6 +48,7 @@ export function TransactionForm() {
     const [isEditing, setIsEditing] = useState(false);
     const [showKeypad, setShowKeypad] = useState(false);
     const [billImage, setBillImage] = useState<string | undefined>(undefined);
+    const [billLoading, setBillLoading] = useState(false);
     const [showFullBill, setShowFullBill] = useState(false);
     const [isSaved, setIsSaved] = useState(false);
     const [initialValues, setInitialValues] = useState<{
@@ -82,7 +84,7 @@ export function TransactionForm() {
             transactionDate !== initialValues.date ||
             billImage !== initialValues.billImage
         );
-    }, [amount, note, billImage, isEditing, isSaved, initialValues, type, selectedAccountId, toAccountId, selectedCategory, transactionDate]);
+    }, [amount, note, billImage, isEditing, isSaved, initialValues, type, selectedAccountId, toAccountId, selectedCategory, transactionDate, categories]);
 
     const { markAsSaved } = useUnsavedChanges(hasUnsavedChanges);
 
@@ -110,6 +112,7 @@ export function TransactionForm() {
         const source = transactions.find(t => t.id === fromId);
         if (!source) return;
         duplicatedFromRef.current = fromId;
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- copy the original once it arrives (Duplicate)
         setType(source.type);
         setAmount(String(source.amount));
         setSelectedAccountId(source.accountId);
@@ -141,6 +144,7 @@ export function TransactionForm() {
         const transaction = transactions.find(t => t.id === id);
         if (transaction) {
             loadedTxIdRef.current = id;
+            // eslint-disable-next-line react-hooks/set-state-in-effect -- load the saved transaction once it arrives from the database
             setAmount(transaction.amount.toString());
             setType(transaction.type);
             setSelectedAccountId(transaction.accountId);
@@ -177,6 +181,18 @@ export function TransactionForm() {
             setIsRefundEntry(!!transaction.isRefund);
             setBillImage(transaction.billImage);
             setIsEditing(true);
+            // The photo is stored separately: fetch it, and don't allow saving until it's here
+            // (saving without it would remove it)
+            if (!transaction.billImage && transaction.hasBill) {
+                setBillLoading(true);
+                db.bills.get(transaction.id)
+                    .then((bill) => {
+                        setBillImage(bill?.image);
+                        setInitialValues((v) => v && { ...v, billImage: bill?.image });
+                    })
+                    .catch((error) => console.error('Could not load the bill photo:', error))
+                    .finally(() => setBillLoading(false));
+            }
             setInitialValues({
                 amount: transaction.amount.toString(),
                 note: transaction.note || '',
@@ -204,6 +220,7 @@ export function TransactionForm() {
             if (end < new Date()) return;
         }
         eventPrefilledRef.current = true;
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- preselect the running event once
         setSelectedEventId(current.id);
     }, [id, activeEventId, events, searchParams]);
 
@@ -215,6 +232,7 @@ export function TransactionForm() {
         const eventIdParam = searchParams.get('eventId');
         const accountIdParam = searchParams.get('accountId');
 
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- defaults from the link or the first account
         if (eventIdParam) setSelectedEventId(eventIdParam);
 
         // Final account selection logic for NEW transactions
@@ -522,7 +540,7 @@ export function TransactionForm() {
             showNotice('info', 'Transaction deleted.', {
                 label: 'Undo',
                 run: () => {
-                    const restored = restoreTransaction(deleted);
+                    const restored = restoreTransaction(deleted, billImage);
                     if (!restored.ok) alert(restored.error);
                 },
             });
@@ -1023,7 +1041,7 @@ export function TransactionForm() {
                 {!isEditing && (
                     <button
                         onClick={() => handleSubmit(true)}
-                        disabled={isOverBalance}
+                        disabled={isOverBalance || billLoading}
                         className="w-full font-semibold py-3 rounded-xl border-2 border-blue-100 text-blue-700 bg-white active:scale-[0.98] disabled:opacity-40"
                     >
                         Save & add another
@@ -1031,7 +1049,7 @@ export function TransactionForm() {
                 )}
                 <button
                     onClick={() => handleSubmit()}
-                    disabled={isOverBalance}
+                    disabled={isOverBalance || billLoading}
                     className={cn(
                         "w-full font-bold py-4 rounded-xl shadow-lg transition-all flex items-center justify-center space-x-2",
                         isOverBalance

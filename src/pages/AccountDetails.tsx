@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
+import { hasBillPhoto } from '../lib/bills';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useFinanceStore } from '../store/useFinanceStore';
 import { useShallow } from 'zustand/react/shallow';
@@ -325,12 +326,12 @@ export function AccountDetails() {
         }
     };
 
-    useEffect(() => {
-        if (id) {
-            const saved = sessionStorage.getItem(`account_category_filter_${id}`) || 'all';
-            setSelectedCategory(saved);
-        }
-    }, [id]);
+    // Each account remembers its own category filter for this browser session
+    const [filterAccountId, setFilterAccountId] = useState(id);
+    if (filterAccountId !== id) {
+        setFilterAccountId(id);
+        setSelectedCategory((id && sessionStorage.getItem(`account_category_filter_${id}`)) || 'all');
+    }
 
     const handlePrevMonth = () => setCurrentDate(prev => subMonths(prev, 1));
     const handleNextMonth = () => setCurrentDate(prev => addMonths(prev, 1));
@@ -794,7 +795,7 @@ export function AccountDetails() {
                                             <div>
                                                 <p className="font-semibold text-gray-900 text-sm flex items-center gap-1.5">
                                                     {t.note || (isTransfer ? (isIncomingTransfer ? "Transfer In" : "Transfer Out") : t.category)}
-                                                    {!isTransfer && t.billImage && (
+                                                    {!isTransfer && hasBillPhoto(t) && (
                                                         <span title="Bill Attached" className="text-blue-500 shrink-0 inline-flex items-center">
                                                             <Paperclip size={12} className="stroke-[2.5]" />
                                                         </span>
