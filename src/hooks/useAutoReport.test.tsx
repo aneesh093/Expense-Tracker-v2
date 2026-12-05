@@ -23,7 +23,7 @@ beforeEach(async () => {
     await db.open();
     await Promise.all(db.tables.map((t) => t.clear()));
     useFinanceStore.setState({
-        isInitialized: true, accounts: [bank], categories: [], events: [], eventLogs: [],
+        isInitialized: true, autoMonthlyReport: true, accounts: [bank], categories: [], events: [], eventLogs: [],
         transactions: [
             tx('nov-food', new Date(2026, 10, 15)),
             tx('nov-salary', new Date(2026, 10, 1), { type: 'income', category: 'Salary', amount: 5000 }),
@@ -55,6 +55,14 @@ describe('automatic monthly report', () => {
         renderHook(() => useAutoReport());
         await waitFor(async () => expect(await lastDone()).toBe('2026-11'));
         expect(generateReportPDF).not.toHaveBeenCalled();
+    });
+
+    it('does nothing when switched off', async () => {
+        useFinanceStore.setState({ autoMonthlyReport: false });
+        renderHook(() => useAutoReport());
+        await settle();
+        expect(generateReportPDF).not.toHaveBeenCalled();
+        expect(await lastDone()).toBeUndefined();
     });
 
     it('makes no empty report for a month with nothing in it', async () => {

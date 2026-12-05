@@ -13,13 +13,14 @@ const COLORS = ['#0088FE', '#00C49F', '#FFBB28', '#FF8042', '#8884d8', '#82ca9d'
 
 export function Reports() {
     const navigate = useNavigate();
-    const { transactions, categories, accounts, events, eventLogs, reportSortBy, setReportSortBy, showEventsInReport, showLogsInReport, showManualInReport, showCategorySummaryInReport, setShowCategorySummaryInReport, showBudgetAndLimitsInReport, setShowBudgetAndLimitsInReport, pdfIncludeCharts, pdfIncludeAccountSummary, pdfIncludeTransactions, pdfIncludeEventSummary, getCreditCardStats } = useFinanceStore(useShallow((s) => ({ transactions: s.transactions, categories: s.categories, accounts: s.accounts, events: s.events, eventLogs: s.eventLogs, reportSortBy: s.reportSortBy, setReportSortBy: s.setReportSortBy, showEventsInReport: s.showEventsInReport, showLogsInReport: s.showLogsInReport, showManualInReport: s.showManualInReport, showCategorySummaryInReport: s.showCategorySummaryInReport, setShowCategorySummaryInReport: s.setShowCategorySummaryInReport, showBudgetAndLimitsInReport: s.showBudgetAndLimitsInReport, setShowBudgetAndLimitsInReport: s.setShowBudgetAndLimitsInReport, pdfIncludeCharts: s.pdfIncludeCharts, pdfIncludeAccountSummary: s.pdfIncludeAccountSummary, pdfIncludeTransactions: s.pdfIncludeTransactions, pdfIncludeEventSummary: s.pdfIncludeEventSummary, getCreditCardStats: s.getCreditCardStats })));
+    const { transactions, categories, accounts, events, eventLogs, reportSortBy, setReportSortBy, showEventsInReport, showLogsInReport, showManualInReport, setShowManualInReport, setShowEventsAndLogsInReport, showCategorySummaryInReport, setShowCategorySummaryInReport, showBudgetAndLimitsInReport, setShowBudgetAndLimitsInReport, pdfIncludeCharts, pdfIncludeAccountSummary, pdfIncludeTransactions, pdfIncludeEventSummary, getCreditCardStats } = useFinanceStore(useShallow((s) => ({ transactions: s.transactions, categories: s.categories, accounts: s.accounts, events: s.events, eventLogs: s.eventLogs, reportSortBy: s.reportSortBy, setReportSortBy: s.setReportSortBy, showEventsInReport: s.showEventsInReport, showLogsInReport: s.showLogsInReport, showManualInReport: s.showManualInReport, setShowManualInReport: s.setShowManualInReport, setShowEventsAndLogsInReport: s.setShowEventsAndLogsInReport, showCategorySummaryInReport: s.showCategorySummaryInReport, setShowCategorySummaryInReport: s.setShowCategorySummaryInReport, showBudgetAndLimitsInReport: s.showBudgetAndLimitsInReport, setShowBudgetAndLimitsInReport: s.setShowBudgetAndLimitsInReport, pdfIncludeCharts: s.pdfIncludeCharts, pdfIncludeAccountSummary: s.pdfIncludeAccountSummary, pdfIncludeTransactions: s.pdfIncludeTransactions, pdfIncludeEventSummary: s.pdfIncludeEventSummary, getCreditCardStats: s.getCreditCardStats })));
 
     // View Mode State
     const [viewMode, setViewMode] = useState<'monthly' | 'yearly'>('monthly');
 
     // Filter State
-    // showEventsInReport is used from store
+    // Events and trip logs are one section (older versions stored two switches)
+    const showEventsAndLogs = showEventsInReport || showLogsInReport;
     const [selectedAccountId, setSelectedAccountId] = useState<string>('all');
     const [selectedCategoryName, setSelectedCategoryName] = useState<string>('all');
     const [selectedEventId, setSelectedEventId] = useState<string>('all');
@@ -78,8 +79,8 @@ export function Reports() {
 
     // Calculate totals
     const { totalIncome, totalExpense, totalInvestment, manualTotalExpense, logExpense, logIncome, totalTransferIn, totalTransferOut, totalCreditCardPayment, totalLoanRepayment } = useMemo(
-        () => reportTotals(periodTransactions, showLogsInReport ? periodEventLogs : [], accounts),
-        [periodTransactions, periodEventLogs, accounts, showLogsInReport]);
+        () => reportTotals(periodTransactions, showEventsAndLogs ? periodEventLogs : [], accounts),
+        [periodTransactions, periodEventLogs, accounts, showEventsAndLogs]);
     const logNet = logExpense - logIncome; // event logs: spent minus money received back
 
     // Where the money went: spending by category (by account when a category is chosen). Excludes manual entries.
@@ -283,6 +284,9 @@ export function Reports() {
                         <div className="relative" ref={filterMenuRef}>
                             <button
                                 onClick={() => setIsFilterMenuOpen(!isFilterMenuOpen)}
+                                aria-label="Report options"
+                                aria-expanded={isFilterMenuOpen}
+                                title="Report options"
                                 className={cn(
                                     "p-2 rounded-xl transition-all border",
                                     isFilterMenuOpen ? "bg-gray-100 text-gray-900 border-gray-300" : "bg-white text-gray-500 border-gray-200 hover:bg-gray-50"
@@ -293,7 +297,7 @@ export function Reports() {
 
                             {isFilterMenuOpen && (
                                 <div className="absolute top-full left-0 mt-2 w-56 bg-white rounded-xl shadow-lg border border-gray-100 p-2 z-50">
-                                    <div className="text-xs font-bold text-gray-400 px-2 py-1 uppercase tracking-wider mb-1">View Options</div>
+                                    <div className="text-xs font-bold text-gray-400 px-2 py-1 uppercase tracking-wider mb-1">Show on this screen</div>
                                     <label className="flex items-center space-x-2 px-2 py-2 hover:bg-gray-50 rounded-lg cursor-pointer">
                                         <input
                                             type="checkbox"
@@ -301,7 +305,7 @@ export function Reports() {
                                             onChange={(e) => setShowCategorySummaryInReport(e.target.checked)}
                                             className="w-4 h-4 text-blue-600 rounded border-gray-300 focus:ring-blue-500"
                                         />
-                                        <span className="text-sm text-gray-700">Show Category Summary</span>
+                                        <span className="text-sm text-gray-700">Category summary</span>
                                     </label>
                                     <label className="flex items-center space-x-2 px-2 py-2 hover:bg-gray-50 rounded-lg cursor-pointer">
                                         <input
@@ -310,7 +314,25 @@ export function Reports() {
                                             onChange={(e) => setShowBudgetAndLimitsInReport(e.target.checked)}
                                             className="w-4 h-4 text-blue-600 rounded border-gray-300 focus:ring-blue-500"
                                         />
-                                        <span className="text-sm text-gray-700">Show Budget & Limits</span>
+                                        <span className="text-sm text-gray-700">Budgets & limits</span>
+                                    </label>
+                                    <label className="flex items-center space-x-2 px-2 py-2 hover:bg-gray-50 rounded-lg cursor-pointer">
+                                        <input
+                                            type="checkbox"
+                                            checked={showEventsAndLogs}
+                                            onChange={(e) => setShowEventsAndLogsInReport(e.target.checked)}
+                                            className="w-4 h-4 text-blue-600 rounded border-gray-300 focus:ring-blue-500"
+                                        />
+                                        <span className="text-sm text-gray-700">Events & trip logs</span>
+                                    </label>
+                                    <label className="flex items-center space-x-2 px-2 py-2 hover:bg-gray-50 rounded-lg cursor-pointer">
+                                        <input
+                                            type="checkbox"
+                                            checked={showManualInReport}
+                                            onChange={(e) => setShowManualInReport(e.target.checked)}
+                                            className="w-4 h-4 text-blue-600 rounded border-gray-300 focus:ring-blue-500"
+                                        />
+                                        <span className="text-sm text-gray-700">Manual entries</span>
                                     </label>
 
                                     <div className="border-t border-gray-100 my-1 pt-1">
@@ -430,7 +452,7 @@ export function Reports() {
                                 <span className="text-base font-bold text-gray-600">{formatCurrency(manualTotalExpense)}</span>
                             </div>
                         )}
-                        {showLogsInReport && logNet !== 0 && (
+                        {showEventsAndLogs && logNet !== 0 && (
                             <div className="flex items-center justify-between px-5 py-4 hover:bg-gray-50 transition-colors">
                                 <div className="flex items-center space-x-3">
                                     <div className="p-2 bg-orange-50 text-orange-600 rounded-xl">
@@ -608,7 +630,7 @@ export function Reports() {
                 )}
 
                 {/* Events & Logs Section */}
-                {(showEventsInReport || showLogsInReport) && (
+                {showEventsAndLogs && (
                     <div className="bg-white rounded-3xl shadow-sm border border-gray-100 overflow-hidden">
                         <div className="px-5 py-4 border-b border-gray-50 flex justify-between items-center">
                             <h3 className="text-xs font-black text-gray-400 uppercase tracking-[0.2em]">Event/Log Performance</h3>
@@ -623,8 +645,8 @@ export function Reports() {
                             {(() => {
                                 const eventMap = new Map<string, { income: number; expense: number; name: string }>();
 
-                                // Group Event Transactions if enabled
-                                if (showEventsInReport) {
+                                // Event transactions
+                                {
                                     periodTransactions.forEach(t => {
                                         if (t.eventId) {
                                             const event = events.find(e => e.id === t.eventId);
@@ -638,8 +660,8 @@ export function Reports() {
                                     });
                                 }
 
-                                // Group Event Logs if enabled
-                                if (showLogsInReport) {
+                                // Event logs
+                                {
                                     periodEventLogs.forEach(l => {
                                         const key = l.eventId || 'standalone';
                                         const name = l.eventId

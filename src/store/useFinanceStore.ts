@@ -48,7 +48,7 @@ interface FinanceState {
     pdfIncludeAccountSummary: boolean;
     pdfIncludeTransactions: boolean;
     pdfIncludeEventSummary: boolean;
-    allowIndividualEventExport: boolean;
+    autoMonthlyReport: boolean;
     showInvestmentAccounts: boolean;
     showAuditTrail: boolean;
     isLocked: boolean;
@@ -137,8 +137,6 @@ interface FinanceState {
     accountTypeOrder: string[];
     setAccountTypeOrder: (order: string[]) => void;
     reorderAccountTypes: (newOrder: string[]) => void;
-    setShowEventsInReport: (show: boolean) => void;
-    setShowLogsInReport: (show: boolean) => void;
     setShowManualInReport: (show: boolean) => void;
     setShowCategorySummaryInReport: (show: boolean) => void;
     setShowBudgetAndLimitsInReport: (show: boolean) => void;
@@ -146,7 +144,9 @@ interface FinanceState {
     setPdfIncludeAccountSummary: (show: boolean) => void;
     setPdfIncludeTransactions: (show: boolean) => void;
     setPdfIncludeEventSummary: (show: boolean) => void;
-    setAllowIndividualEventExport: (allow: boolean) => void;
+    setAutoMonthlyReport: (on: boolean) => void;
+    /** Events and trip logs are one section of the report: sets both stored flags together. */
+    setShowEventsAndLogsInReport: (show: boolean) => void;
 
     // Account Inclusion Settings
     incomeIncludedAccountTypes: string[];
@@ -954,16 +954,6 @@ export const useFinanceStore = create<FinanceState>()((set, get) => ({
         set({ reportSortBy: sortBy });
     },
 
-    setShowEventsInReport: (show) => {
-        saveSetting('finance-show-events-in-report', String(show));
-        set({ showEventsInReport: show });
-    },
-
-    setShowLogsInReport: (show) => {
-        saveSetting('finance-show-logs-in-report', String(show));
-        set({ showLogsInReport: show });
-    },
-
     setShowManualInReport: (show) => {
         saveSetting('finance-show-manual-in-report', String(show));
         set({ showManualInReport: show });
@@ -999,9 +989,15 @@ export const useFinanceStore = create<FinanceState>()((set, get) => ({
         set({ pdfIncludeEventSummary: show });
     },
 
-    setAllowIndividualEventExport: (allow) => {
-        saveSetting('finance-allow-individual-event-export', String(allow));
-        set({ allowIndividualEventExport: allow });
+    setAutoMonthlyReport: (on) => {
+        saveSetting('finance-auto-monthly-report', String(on));
+        set({ autoMonthlyReport: on });
+    },
+
+    setShowEventsAndLogsInReport: (show) => {
+        saveSetting('finance-show-events-in-report', String(show));
+        saveSetting('finance-show-logs-in-report', String(show));
+        set({ showEventsInReport: show, showLogsInReport: show });
     },
 
     setAccountOrderMode: (mode) => {

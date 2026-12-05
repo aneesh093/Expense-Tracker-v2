@@ -25,6 +25,7 @@ export function useAutoReport() {
             if (running) return;
             running = true;
             try {
+                if (!useFinanceStore.getState().autoMonthlyReport) return; // switched off in Settings → Reports
                 const lastDone = (await db.settings.get(LAST_REPORT_KEY))?.value;
                 const month = monthToAutoReport(new Date(), lastDone);
                 if (!month) return;
@@ -44,7 +45,7 @@ export function useAutoReport() {
                 await db.settings.put({ id: LAST_REPORT_KEY, value: month.key });
                 if (periodTransactions.length === 0 && periodLogs.length === 0) return; // nothing to report (e.g. a new user)
 
-                const totals = reportTotals(periodTransactions, state.showLogsInReport ? periodLogs : [], accounts);
+                const totals = reportTotals(periodTransactions, state.showEventsInReport || state.showLogsInReport ? periodLogs : [], accounts);
                 const { generateReportPDF } = await import('../lib/pdfGenerator');
                 generateReportPDF({
                     title: 'Monthly Financial Report',
