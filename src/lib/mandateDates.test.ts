@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { isMandateDue, mandatePaymentId, clampDayToMonth, getNextMandateExecutionDateStr, getLocalYYYYMMDD } from './mandateDates';
+import { isMandateDue, mandatePaymentId, mandateTransaction, clampDayToMonth, getNextMandateExecutionDateStr, getLocalYYYYMMDD } from './mandateDates';
 import type { Mandate } from '../types';
 
 const mandate = (dayOfMonth: number, extra: Partial<Mandate> = {}): Mandate => ({
@@ -58,5 +58,17 @@ describe('isMandateDue', () => {
     it('gives one payment ID per mandate per month', () => {
         expect(mandatePaymentId('m', '2026-12-05')).toBe(mandatePaymentId('m', '2026-12-31'));
         expect(mandatePaymentId('m', '2026-12-05')).not.toBe(mandatePaymentId('m', '2027-01-05'));
+    });
+});
+
+describe('mandateTransaction', () => {
+    it('is a transfer for older mandates', () => {
+        expect(mandateTransaction(mandate(5), 'p', 'd')).toMatchObject({ type: 'transfer', accountId: 'a', toAccountId: 'b', category: 'Transfer', note: 'Mandate: x' });
+    });
+    it('records a recurring expense or income in its category, without a destination', () => {
+        const rent = mandateTransaction(mandate(1, { kind: 'expense', category: 'Rent', destinationAccountId: '' }), 'p', 'd');
+        expect(rent).toMatchObject({ type: 'expense', accountId: 'a', category: 'Rent', amount: 100 });
+        expect(rent.toAccountId).toBeUndefined();
+        expect(mandateTransaction(mandate(1, { kind: 'income', category: 'Salary' }), 'p', 'd')).toMatchObject({ type: 'income', category: 'Salary' });
     });
 });

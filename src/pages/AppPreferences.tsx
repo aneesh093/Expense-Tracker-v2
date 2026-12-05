@@ -5,6 +5,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { type AccountOrderMode } from '../types';
 import { cn } from '../lib/utils';
 import { useState } from 'react';
+import { getThemeChoice, setThemeChoice, type ThemeChoice } from '../lib/theme';
 
 type Tab = 'general' | 'reports';
 
@@ -54,6 +55,7 @@ const SettingItem = ({ icon: Icon, title, description, children, iconBg = "bg-gr
 export function AppPreferences() {
     const navigate = useNavigate();
     const [activeTab, setActiveTab] = useState<Tab>('general');
+    const [theme, setTheme] = useState<ThemeChoice>(getThemeChoice);
 
     const {
         showInvestmentAccounts, setShowInvestmentAccounts,
@@ -110,6 +112,20 @@ export function AppPreferences() {
                 <div className="space-y-6">
                     {activeTab === 'general' && (
                         <section className="animate-in fade-in slide-in-from-bottom-2 duration-300">
+                            <h2 className="text-[10px] font-black text-gray-400 uppercase tracking-[0.2em] mb-3 px-1">Appearance</h2>
+                            <div className="grid grid-cols-3 gap-1 bg-gray-100 p-1 rounded-2xl mb-6" role="radiogroup" aria-label="Appearance">
+                                {([['system', 'System'], ['light', 'Light'], ['dark', 'Dark']] as const).map(([value, label]) => (
+                                    <button
+                                        key={value}
+                                        role="radio"
+                                        aria-checked={theme === value}
+                                        onClick={() => { setTheme(value); setThemeChoice(value); }}
+                                        className={cn('py-2.5 text-xs font-bold rounded-xl transition-all', theme === value ? 'bg-white text-blue-600 shadow-sm' : 'text-gray-500')}
+                                    >
+                                        {label}
+                                    </button>
+                                ))}
+                            </div>
                             <h2 className="text-[10px] font-black text-gray-400 uppercase tracking-[0.2em] mb-3 px-1">Display & Interface</h2>
                             <div className="bg-white rounded-2xl shadow-sm border border-gray-100 divide-y divide-gray-50 overflow-hidden">
                                 <SettingItem

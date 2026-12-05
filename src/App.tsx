@@ -6,6 +6,7 @@ import { MobileLayout } from './components/Layout/MobileLayout';
 
 import { useFinanceStore } from './store/useFinanceStore';
 import { keepUpToDate, whenUpToDate } from './lib/sync';
+import { followSystemTheme } from './lib/theme';
 import { shouldLockOnReturn, getAutoLockMinutes } from './lib/security';
 import { useBackupScheduler } from './hooks/useBackupScheduler';
 
@@ -125,6 +126,7 @@ function App() {
   }, [initialize, checkAndRunMandates]);
 
   useEffect(() => keepUpToDate(), []);
+  useEffect(() => followSystemTheme(), []);
 
   // Lock again after the app has been in the background for the chosen time
   useEffect(() => {
