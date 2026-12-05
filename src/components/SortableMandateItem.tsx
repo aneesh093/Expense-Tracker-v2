@@ -166,7 +166,9 @@ export function SortableMandateItem({
             {/* Row 2: From -> To + Amount */}
             <div className="flex items-center justify-between pl-7 text-xs">
                 <div className="text-gray-500 font-medium">
-                    {sourceAccount?.name} <span className="mx-1 text-gray-300">→</span> {destAccount?.name}
+                    {(mandate.kind ?? 'transfer') === 'transfer'
+                        ? <>{sourceAccount?.name} <span className="mx-1 text-gray-300">→</span> {destAccount?.name}</>
+                        : <>{mandate.kind === 'income' ? 'Income into' : 'Expense from'} {sourceAccount?.name} · {mandate.category}</>}
                 </div>
                 <div className="flex items-center space-x-2">
                     {(() => {

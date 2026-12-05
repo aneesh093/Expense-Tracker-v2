@@ -13,13 +13,14 @@ export function Mandates() {
     const {
         mandates,
         accounts,
+        categories,
         addMandate,
         updateMandate,
         deleteMandate,
         runMandate,
         skipMandate,
         reorderList
-    } = useFinanceStore(useShallow((s) => ({ mandates: s.mandates, accounts: s.accounts, addMandate: s.addMandate, updateMandate: s.updateMandate, deleteMandate: s.deleteMandate, runMandate: s.runMandate, skipMandate: s.skipMandate, reorderList: s.reorderList })));
+    } = useFinanceStore(useShallow((s) => ({ mandates: s.mandates, accounts: s.accounts, categories: s.categories, addMandate: s.addMandate, updateMandate: s.updateMandate, deleteMandate: s.deleteMandate, runMandate: s.runMandate, skipMandate: s.skipMandate, reorderList: s.reorderList })));
 
     const sensors = useSensors(
         useSensor(PointerSensor, {
@@ -78,6 +79,8 @@ export function Mandates() {
     // Form state
     const [sourceAccountId, setSourceAccountId] = useState('');
     const [destinationAccountId, setDestinationAccountId] = useState('');
+    const [kind, setKind] = useState<'transfer' | 'expense' | 'income'>('transfer');
+    const [category, setCategory] = useState('');
     const [amount, setAmount] = useState('');
     const [dayOfMonth, setDayOfMonth] = useState('1');
     const [description, setDescription] = useState('');
@@ -85,6 +88,8 @@ export function Mandates() {
     const resetForm = () => {
         setSourceAccountId('');
         setDestinationAccountId('');
+        setKind('transfer');
+        setCategory('');
         setAmount('');
         setDayOfMonth('1');
         setDescription('');
@@ -95,6 +100,8 @@ export function Mandates() {
     const handleEdit = (mandate: Mandate) => {
         setSourceAccountId(mandate.sourceAccountId);
         setDestinationAccountId(mandate.destinationAccountId);
+        setKind(mandate.kind ?? 'transfer');
+        setCategory(mandate.category ?? '');
         setAmount(mandate.amount.toString());
         setDayOfMonth(mandate.dayOfMonth.toString());
         setDescription(mandate.description);
@@ -105,19 +112,25 @@ export function Mandates() {
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault();
 
-        if (!sourceAccountId || !destinationAccountId || !amount || !description) {
+        if (!sourceAccountId || !amount || !description || (kind === 'transfer' ? !destinationAccountId : !category)) {
             alert('Please fill in all fields');
             return;
         }
+        if (!(parseFloat(amount) > 0)) {
+            alert('Enter an amount greater than zero.');
+            return;
+        }
 
-        if (sourceAccountId === destinationAccountId) {
+        if (kind === 'transfer' && sourceAccountId === destinationAccountId) {
             alert('Source and destination accounts must be different');
             return;
         }
 
         const mandateData = {
             sourceAccountId,
-            destinationAccountId,
+            destinationAccountId: kind === 'transfer' ? destinationAccountId : '',
+            kind,
+            category: kind === 'transfer' ? undefined : category,
             amount: parseFloat(amount),
             dayOfMonth: parseInt(dayOfMonth),
             description,
@@ -188,14 +201,29 @@ export function Mandates() {
                                     type="text"
                                     value={description}
                                     onChange={(e) => setDescription(e.target.value)}
-                                    placeholder="e.g., Monthly Savings"
+                                    placeholder={kind === 'transfer' ? 'e.g., Monthly Savings' : kind === 'income' ? 'e.g., Salary' : 'e.g., Rent, Netflix'}
                                     className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                                 />
                             </div>
 
+                            <div className="grid grid-cols-3 gap-1 bg-gray-100 p-1 rounded-xl" role="radiogroup" aria-label="Type">
+                                {([['transfer', 'Transfer'], ['expense', 'Expense'], ['income', 'Income']] as const).map(([value, label]) => (
+                                    <button
+                                        key={value}
+                                        type="button"
+                                        role="radio"
+                                        aria-checked={kind === value}
+                                        onClick={() => { setKind(value); setCategory(''); }}
+                                        className={`py-2 text-xs font-bold rounded-lg ${kind === value ? 'bg-white text-blue-600 shadow-sm' : 'text-gray-500'}`}
+                                    >
+                                        {label}
+                                    </button>
+                                ))}
+                            </div>
+
                             <div className="grid grid-cols-2 gap-4">
                                 <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-1">From Account</label>
+                                    <label className="block text-sm font-medium text-gray-700 mb-1">{kind === 'transfer' ? 'From Account' : kind === 'income' ? 'Into Account' : 'Pay From'}</label>
                                     <select
                                         value={sourceAccountId}
                                         onChange={(e) => setSourceAccountId(e.target.value)}
@@ -207,6 +235,7 @@ export function Mandates() {
                                         ))}
                                     </select>
                                 </div>
+                                {kind === 'transfer' ? (
                                 <div>
                                     <label className="block text-sm font-medium text-gray-700 mb-1">To Account</label>
                                     <select
@@ -220,6 +249,21 @@ export function Mandates() {
                                         ))}
                                     </select>
                                 </div>
+                                ) : (
+                                    <div>
+                                        <label className="block text-sm font-medium text-gray-700 mb-1">Category</label>
+                                        <select
+                                            value={category}
+                                            onChange={(e) => setCategory(e.target.value)}
+                                            className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                                        >
+                                            <option value="">Select Category</option>
+                                            {categories.filter(c => c.type === kind).sort((x, y) => x.name.localeCompare(y.name)).map(c => (
+                                                <option key={c.id} value={c.name}>{c.name}</option>
+                                            ))}
+                                        </select>
+                                    </div>
+                                )}
                             </div>
 
                             <div className="grid grid-cols-2 gap-4">

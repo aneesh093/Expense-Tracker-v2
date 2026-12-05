@@ -1,4 +1,4 @@
-import type { Mandate } from '../types';
+import type { Mandate, Transaction } from '../types';
 
 export const getLocalYYYYMMDD = (date: Date) => {
     const year = date.getFullYear();
@@ -45,3 +45,12 @@ export const isMandateDue = (mandate: Mandate, today: Date): boolean => {
 
 /** One fixed ID per mandate per month, so two devices running it record the SAME payment, not two. */
 export const mandatePaymentId = (mandateId: string, runDate: string) => `mandate-${mandateId}-${runDate.substring(0, 7)}`;
+
+/** The transaction a mandate records: a transfer (default), or a recurring expense / income. */
+export function mandateTransaction(mandate: Mandate, id: string, date: string): Transaction {
+    const kind = mandate.kind ?? 'transfer';
+    const base = { id, accountId: mandate.sourceAccountId, amount: mandate.amount, date, note: `Mandate: ${mandate.description}` };
+    return kind === 'transfer'
+        ? { ...base, type: 'transfer', toAccountId: mandate.destinationAccountId, category: 'Transfer' }
+        : { ...base, type: kind, category: mandate.category || (kind === 'income' ? 'Income' : 'Bills') };
+}

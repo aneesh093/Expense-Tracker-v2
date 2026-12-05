@@ -5,7 +5,7 @@ import { type Account, type AccountType, type AccountOrderMode, type Transaction
 import { db, dbHelpers, migrateFromLocalStorage, convertLegacyAccounts } from '../lib/db';
 import { readSharedSettings, saveSetting, adoptSharedSettings, restoreSettings, DEFAULT_TYPE_ORDER } from '../lib/settings';
 import { computeCreditCardStats, type CreditCardStats } from '../lib/creditCard';
-import { getLocalYYYYMMDD, clampDayToMonth, getNextMandateExecutionDateStr, isMandateDue, mandatePaymentId } from '../lib/mandateDates';
+import { getLocalYYYYMMDD, clampDayToMonth, getNextMandateExecutionDateStr, isMandateDue, mandatePaymentId, mandateTransaction } from '../lib/mandateDates';
 import { isBalanceRestricted, applyTransaction, validateTransaction, changedAccounts, deriveAccounts, withOpening, ok, fail, type TxResult } from '../lib/ledger';
 
 // Credit card stats cache, keyed by the transactions array (a new array on every change)
@@ -798,17 +798,8 @@ export const useFinanceStore = create<FinanceState>()((set, get) => ({
             return ok();
         }
 
-        // Create transaction
-        const transaction: Transaction = {
-            id: paymentId,
-            accountId: mandate.sourceAccountId,
-            toAccountId: mandate.destinationAccountId,
-            amount: mandate.amount,
-            type: 'transfer',
-            category: 'Transfer',
-            date: transactionDate ?? new Date().toISOString(),
-            note: `Mandate: ${mandate.description}`,
-        };
+        // Create transaction: a transfer, or a recurring expense / income
+        const transaction = mandateTransaction(mandate, paymentId, transactionDate ?? new Date().toISOString());
 
         // Add transaction (this handles balances). If it's not allowed, the mandate is NOT marked as run.
         const result = get().addTransaction(transaction);

@@ -8,11 +8,11 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'masked-icon.svg'],
+      includeAssets: ['favicon.png', 'apple-touch-icon.png'],
       manifest: {
         name: 'Personal Finance',
         short_name: 'Finance',
-        description: 'Track your expenses and income',
+        description: 'Track your expenses, budgets and trips',
         theme_color: '#ffffff',
         icons: [
           {

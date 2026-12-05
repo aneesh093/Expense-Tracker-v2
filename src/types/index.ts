@@ -129,8 +129,10 @@ export interface Event {
 
 export interface Mandate {
     id: string;
-    sourceAccountId: string;
-    destinationAccountId: string;
+    sourceAccountId: string;      // the account money leaves (or, for income, arrives in)
+    destinationAccountId: string; // transfers only; '' for recurring expenses and income
+    kind?: 'transfer' | 'expense' | 'income'; // older mandates are transfers
+    category?: string;            // recurring expenses and income
     amount: number;
     dayOfMonth: number; // 1-31
     description: string;
