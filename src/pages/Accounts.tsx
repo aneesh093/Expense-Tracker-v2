@@ -5,11 +5,12 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useFinanceStore } from '../store/useFinanceStore';
 import { useShallow } from 'zustand/react/shallow';
 import { isAccountTypeHidden } from '../lib/accountTypes';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import React from 'react';
 import { cn, generateId } from '../lib/utils';
 import { type Account, type AccountType } from '../types';
-import { Plus, Trash2, Wallet, X, AlertTriangle, ToggleLeft, ToggleRight, Eye, EyeOff, ArrowUpDown } from 'lucide-react';
+import { Plus, Trash2, Wallet, X, AlertTriangle, ToggleLeft, ToggleRight, Eye, EyeOff, ArrowUpDown, TrendingUp } from 'lucide-react';
+import { valueAccounts, shownValue } from '../lib/valuation';
 
 const isInvestment = (type: AccountType) => type === 'stock' || type === 'mutual-fund' || type === 'land' || type === 'insurance' || type === 'other';
 
@@ -31,8 +32,9 @@ export function Accounts() {
         getCreditCardStats,
         accountOrderMode,
         setAccountOrderMode,
-        accountTypeOrder
-    } = useFinanceStore(useShallow((s) => ({ accounts: s.accounts, transactions: s.transactions, addAccount: s.addAccount, updateAccount: s.updateAccount, deleteAccount: s.deleteAccount, isAccountsBalanceHidden: s.isAccountsBalanceHidden, toggleAccountsBalanceHidden: s.toggleAccountsBalanceHidden, reorderList: s.reorderList, toggleAccountTypeVisibility: s.toggleAccountTypeVisibility, hiddenAccountTypes: s.hiddenAccountTypes, showInvestmentAccounts: s.showInvestmentAccounts, getCreditCardStats: s.getCreditCardStats, accountOrderMode: s.accountOrderMode, setAccountOrderMode: s.setAccountOrderMode, accountTypeOrder: s.accountTypeOrder })));
+        accountTypeOrder,
+        investmentLogs
+    } = useFinanceStore(useShallow((s) => ({ investmentLogs: s.investmentLogs, accounts: s.accounts, transactions: s.transactions, addAccount: s.addAccount, updateAccount: s.updateAccount, deleteAccount: s.deleteAccount, isAccountsBalanceHidden: s.isAccountsBalanceHidden, toggleAccountsBalanceHidden: s.toggleAccountsBalanceHidden, reorderList: s.reorderList, toggleAccountTypeVisibility: s.toggleAccountTypeVisibility, hiddenAccountTypes: s.hiddenAccountTypes, showInvestmentAccounts: s.showInvestmentAccounts, getCreditCardStats: s.getCreditCardStats, accountOrderMode: s.accountOrderMode, setAccountOrderMode: s.setAccountOrderMode, accountTypeOrder: s.accountTypeOrder })));
     const [isAdding, setIsAdding] = useState(false);
     const [editingId, setEditingId] = useState<string | null>(null);
     const [accountToDelete, setAccountToDelete] = useState<Account | null>(null);
@@ -177,16 +179,16 @@ export function Accounts() {
         }).format(amount);
     }, []);
 
+    // Investments show and sort by what they're worth (last recorded value)
+    const valuations = useMemo(() => valueAccounts(accounts, transactions, investmentLogs), [accounts, transactions, investmentLogs]);
+
     const getAccountSortBalance = React.useCallback((acc: Account) => {
         if (acc.type === 'credit') {
             const stats = getCreditCardStats(acc.id);
             return stats.billed + stats.unbilled;
         }
-        if (acc.type === 'stock' || acc.type === 'mutual-fund') {
-            return acc.currentAmount !== undefined ? acc.currentAmount : acc.balance;
-        }
-        return acc.balance;
-    }, [getCreditCardStats]);
+        return shownValue(acc, valuations);
+    }, [getCreditCardStats, valuations]);
 
     const sortAccounts = React.useCallback((list: Account[]) => {
         return [...list].sort((a, b) => {
@@ -522,6 +524,11 @@ export function Accounts() {
                         </button>
                     )}
                 </div>
+                {activeTab === 'investments' && (
+                    <button onClick={() => navigate('/accounts/values')} className="mt-3 w-full flex items-center justify-center gap-2 py-2.5 text-sm font-semibold text-blue-700 bg-blue-50 rounded-xl hover:bg-blue-100">
+                        <TrendingUp size={16} /> Update investment values
+                    </button>
+                )}
 
             </header>
 
@@ -773,18 +780,10 @@ export function Accounts() {
                             )}
 
                             {(type === 'stock' || type === 'mutual-fund') && (
-                                <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-1">
-                                        Current Amount (Optional)
-                                    </label>
-                                    <input
-                                        type="number"
-                                        value={currentAmount}
-                                        onChange={(e) => setCurrentAmount(e.target.value)}
-                                        placeholder="Same as invested if left blank"
-                                        className="w-full p-3 bg-gray-50 rounded-xl border-none focus:ring-2 focus:ring-blue-500"
-                                    />
-                                </div>
+                                <p className="text-xs text-gray-500 bg-blue-50 rounded-xl p-3">
+                                    The balance above is what you've invested. Record what it's worth now from
+                                    <strong> Accounts → Investments → Update investment values</strong>; net worth uses the latest value.
+                                </p>
                             )}
 
                             {type === 'savings' && (
@@ -992,7 +991,7 @@ export function Accounts() {
                                 if (!accountsInGroup || accountsInGroup.length === 0) return null;
                                 const groupTotal = accountsInGroup
                                     .filter(acc => acc.includeInNetWorth !== false)
-                                    .reduce((sum, acc) => sum + acc.balance, 0);
+                                    .reduce((sum, acc) => sum + shownValue(acc, valuations), 0);
                                 // Determine the group for this account type based on activeTab
                                 const group = activeTab === 'investments' ? 'investment' : 'banking';
                                 const isHidden = isAccountTypeHidden(hiddenAccountTypes, type as AccountType, group);
@@ -1066,6 +1065,7 @@ export function Accounts() {
                                                             formatCurrency={formatCurrency}
                                                             spentAmount={spentAmount}
                                                             creditStats={creditStats}
+                                                            valuation={valuations.get(acc.id)}
                                                         />
                                                     );
                                                 })}
