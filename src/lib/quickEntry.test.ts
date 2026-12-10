@@ -23,6 +23,7 @@ describe('recentChoices', () => {
 describe('addButtonTarget', () => {
     it('pre-fills from the account or event being viewed', () => {
         expect(addButtonTarget('/accounts/abc')).toBe('/add?accountId=abc');
+        expect(addButtonTarget('/accounts/values')).toBeNull(); // the values screen has its own Save button
         expect(addButtonTarget('/events/e1')).toBe('/add?eventId=e1');
     });
     it('shows a plain add on list screens', () => {

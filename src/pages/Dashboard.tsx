@@ -17,7 +17,8 @@ import {
     addDays,
     addWeeks,
     addMonths,
-    eachDayOfInterval
+    eachDayOfInterval,
+    parseISO
 } from 'date-fns';
 import {
     Eye,
@@ -32,6 +33,7 @@ import {
     Paperclip
 } from 'lucide-react';
 import { cn } from '../lib/utils';
+import { valueAccounts, shownValue } from '../lib/valuation';
 
 export function Dashboard() {
     const navigate = useNavigate();
@@ -43,14 +45,18 @@ export function Dashboard() {
         toggleBalanceHidden,
         hiddenAccountTypes,
         getCreditCardStats,
-        categories
-    } = useFinanceStore(useShallow((s) => ({ categories: s.categories, accounts: s.accounts, transactions: s.transactions, events: s.events, isBalanceHidden: s.isBalanceHidden, toggleBalanceHidden: s.toggleBalanceHidden, hiddenAccountTypes: s.hiddenAccountTypes, getCreditCardStats: s.getCreditCardStats })));
+        categories,
+        investmentLogs
+    } = useFinanceStore(useShallow((s) => ({ categories: s.categories, accounts: s.accounts, transactions: s.transactions, events: s.events, isBalanceHidden: s.isBalanceHidden, toggleBalanceHidden: s.toggleBalanceHidden, hiddenAccountTypes: s.hiddenAccountTypes, getCreditCardStats: s.getCreditCardStats, investmentLogs: s.investmentLogs })));
 
     const [spendViewMode, setSpendViewMode] = useState<'week' | 'month'>('week');
     const [weekOffset, setWeekOffset] = useState(0);
     const [monthOffset, setMonthOffset] = useState(0);
 
     const dashboardMonthDate = useMemo(() => addMonths(new Date(), monthOffset), [monthOffset]);
+
+    // Investments count at what they're worth (last recorded value), not what was put in
+    const valuations = useMemo(() => valueAccounts(accounts, transactions, investmentLogs), [accounts, transactions, investmentLogs]);
 
     const totalBalance = useMemo(() => {
         return accounts.reduce((sum, acc) => {
@@ -82,13 +88,24 @@ export function Dashboard() {
                 return sum - (billed + unbilled);
             }
 
-            if (acc.type === 'stock' || acc.type === 'mutual-fund') {
-                return sum + (acc.currentAmount !== undefined ? acc.currentAmount : acc.balance);
-            }
-
-            return sum + acc.balance;
+            return sum + shownValue(acc, valuations);
         }, 0);
-    }, [accounts, transactions, hiddenAccountTypes, getCreditCardStats]); // eslint-disable-line react-hooks/exhaustive-deps -- card stats change with transactions
+    }, [accounts, transactions, hiddenAccountTypes, getCreditCardStats, valuations]); // eslint-disable-line react-hooks/exhaustive-deps -- card stats change with transactions
+
+    // Gain on the investments counted above, how fresh their values are, and whether any need updating
+    const investments = useMemo(() => {
+        let gain = 0, stale = 0, oldest: string | undefined, valued = 0;
+        for (const acc of accounts) {
+            const v = valuations.get(acc.id);
+            if (!v || acc.includeInNetWorth === false) continue;
+            const group = acc.group ?? (['stock', 'mutual-fund', 'land', 'insurance', 'other'].includes(acc.type) ? 'investment' : 'banking');
+            if (isAccountTypeHidden(hiddenAccountTypes, acc.type, group)) continue;
+            if (v.source !== 'none') { gain += v.gain; valued++; }
+            if (v.stale) stale++;
+            if (v.asOf && (!oldest || v.asOf < oldest)) oldest = v.asOf;
+        }
+        return { gain, stale, oldest, valued };
+    }, [accounts, valuations, hiddenAccountTypes]);
 
     const cardsDue = useMemo(
         () => cardsDueSoon(accounts, (id) => getCreditCardStats(id).billed),
@@ -307,6 +324,17 @@ export function Dashboard() {
                         <h2 className="text-4xl font-bold tracking-tight">
                             {isBalanceHidden ? '₹ •••••' : formatCurrency(totalBalance)}
                         </h2>
+                        {investments.valued > 0 && !isBalanceHidden && (
+                            <p className="text-blue-100 text-xs mt-1 tabular-nums">
+                                Investments {investments.gain >= 0 ? '+' : '−'}{formatCurrency(Math.abs(investments.gain))}
+                                {investments.oldest && ` · values as of ${format(parseISO(investments.oldest), 'd MMM')}`}
+                            </p>
+                        )}
+                        {investments.stale > 0 && (
+                            <button onClick={() => navigate('/accounts/values')} className="mt-2 text-xs font-semibold bg-white/15 hover:bg-white/25 rounded-lg px-2.5 py-1">
+                                Update {investments.stale} investment value{investments.stale === 1 ? '' : 's'} →
+                            </button>
+                        )}
                         <p className="text-blue-200 text-xs mt-1">* Land & Insurance assets are not included in Net Worth</p>
                     </div>
                     <button

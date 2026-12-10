@@ -14,6 +14,7 @@ const EventDetails = lazy(() => import('./pages/EventDetails').then((m) => ({ de
 const EventForm = lazy(() => import('./pages/EventForm').then((m) => ({ default: m.EventForm })));
 const LogForm = lazy(() => import('./pages/LogForm').then((m) => ({ default: m.LogForm })));
 const PlanForm = lazy(() => import('./pages/PlanForm').then((m) => ({ default: m.PlanForm })));
+const InvestmentValues = lazy(() => import('./pages/InvestmentValues').then((m) => ({ default: m.InvestmentValues })));
 const ReportSettings = lazy(() => import('./pages/ReportSettings').then((m) => ({ default: m.ReportSettings })));
 const Settings = lazy(() => import('./pages/Settings').then((m) => ({ default: m.Settings })));
 const AppPreferences = lazy(() => import('./pages/AppPreferences').then((m) => ({ default: m.AppPreferences })));
@@ -40,6 +41,7 @@ export const routes: RouteObject[] = [
         children: [
           { path: '/', element: <Dashboard /> },
           { path: '/accounts', element: <Accounts /> },
+          { path: '/accounts/values', element: <InvestmentValues /> },
           { path: '/accounts/:id', element: <AccountDetails /> },
           { path: '/add', element: <FreshTransactionForm /> },
           { path: '/edit/:id', element: <FreshTransactionForm /> },

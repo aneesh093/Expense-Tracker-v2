@@ -76,6 +76,8 @@ interface FinanceState {
     lockApp: () => void;
 
     addInvestmentLog: (log: InvestmentLog) => void;
+    /** Record what investment accounts are worth on `date` (yyyy-MM-dd), all saved together. */
+    recordInvestmentValues: (values: { accountId: string; value: number }[], date: string) => Promise<TxResult>;
     deleteInvestmentLog: (id: string, reason?: string) => void;
 
     addEventLog: (log: EventLog) => void;
@@ -854,6 +856,21 @@ export const useFinanceStore = create<FinanceState>()((set, get) => ({
     addInvestmentLog: (log) => {
         set((state) => ({ investmentLogs: [log, ...state.investmentLogs] }));
         dbHelpers.addInvestmentLog(log).catch(console.error);
+    },
+
+    recordInvestmentValues: async (values, date) => {
+        const logs: InvestmentLog[] = values
+            .filter((v) => Number.isFinite(v.value) && v.value >= 0)
+            .map((v) => ({ id: crypto.randomUUID(), accountId: v.accountId, date, type: 'value', amount: Math.round(v.value * 100) / 100 }));
+        if (!logs.length) return fail('Enter at least one value.');
+        try {
+            await db.investmentLogs.bulkAdd(logs);
+        } catch (e) {
+            console.error(e);
+            return fail('The values could not be saved. Nothing was changed.');
+        }
+        set((state) => ({ investmentLogs: [...logs, ...state.investmentLogs] }));
+        return ok();
     },
 
     deleteInvestmentLog: (id, reason) => {

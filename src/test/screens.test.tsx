@@ -69,7 +69,7 @@ const auditTrails = [
 ];
 
 const ROUTES = [
-    '/', '/accounts', '/accounts/bank', '/accounts/card', '/accounts/fund',
+    '/', '/accounts', '/accounts/bank', '/accounts/card', '/accounts/fund', '/accounts/values',
     '/add', '/add?type=income', '/edit/t-food', '/edit/t-card', '/edit/t-bill', '/add?from=t-food',
     '/events', '/events/new', '/events/edit/e-trip', '/events/e-trip', '/events/e-city', '/events/e-bills',
     '/reports', '/reports/transactions', '/activity', '/budgets', '/mandates', '/categories',

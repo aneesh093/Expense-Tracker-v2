@@ -22,7 +22,7 @@ export function recentChoices(transactions: Transaction[], type: TransactionType
  */
 export function addButtonTarget(pathname: string): string | null {
     const account = pathname.match(/^\/accounts\/([^/]+)$/);
-    if (account) return `/add?accountId=${encodeURIComponent(account[1])}`;
+    if (account && account[1] !== 'values') return `/add?accountId=${encodeURIComponent(account[1])}`;
     const event = pathname.match(/^\/events\/([^/]+)$/);
     if (event && event[1] !== 'new') return `/add?eventId=${encodeURIComponent(event[1])}`;
     if (['/activity', '/budgets', '/accounts', '/events', '/reports', '/reports/transactions', '/categories', '/mandates'].includes(pathname)) return '/add';

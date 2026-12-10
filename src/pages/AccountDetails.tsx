@@ -7,6 +7,7 @@ import { ArrowLeft, ArrowUpRight, ArrowDownRight, ArrowRightLeft, Plus, CirclePl
 import { format, subMonths, addMonths } from 'date-fns';
 import { cn, generateId } from '../lib/utils';
 import { type Holding } from '../types';
+import { canBeValued, valueAccount } from '../lib/valuation';
 
 
 function InvestmentLogsSection({ accountId }: { accountId: string }) {
@@ -16,7 +17,7 @@ function InvestmentLogsSection({ accountId }: { accountId: string }) {
 
     const [isAdding, setIsAdding] = useState(false);
     const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
-    const [type, setType] = useState<'value' | 'profit'>('profit');
+    const [type, setType] = useState<'value' | 'profit'>('value');
     const [amount, setAmount] = useState('');
     const [note, setNote] = useState('');
 
@@ -27,21 +28,13 @@ function InvestmentLogsSection({ accountId }: { accountId: string }) {
     const handleAdd = () => {
         if (!amount || !date) return;
 
-        let finalAmount = parseFloat(amount);
-        let finalType = type;
-
-        if (type === 'value') {
-            const currentTotal = logs.reduce((sum, l) => sum + (l.type === 'profit' ? l.amount : 0), 0);
-            finalAmount = finalAmount - currentTotal;
-            finalType = 'profit';
-        }
-
+        // 'value' = what the account was worth on that date; 'profit' = a gain or loss to add
         addInvestmentLog({
             id: generateId(),
             accountId,
             date,
-            type: finalType,
-            amount: finalAmount,
+            type,
+            amount: parseFloat(amount),
             note
         });
 
@@ -69,13 +62,13 @@ function InvestmentLogsSection({ accountId }: { accountId: string }) {
     return (
         <div className="flex-1 p-4 pb-0 overflow-y-auto max-h-64 border-b border-gray-100">
             <div className="flex justify-between items-center mb-3 ml-1">
-                <h3 className="text-sm font-bold text-gray-500 uppercase tracking-wider">Performance Logs</h3>
+                <h3 className="text-sm font-bold text-gray-500 uppercase tracking-wider">Value history</h3>
                 {!isAdding && (
                     <button
                         onClick={() => setIsAdding(true)}
                         className="text-sm text-blue-600 font-bold hover:text-blue-800 flex items-center"
                     >
-                        <Plus size={16} className="mr-1" /> Add Log
+                        <Plus size={16} className="mr-1" /> Add entry
                     </button>
                 )}
             </div>
@@ -117,7 +110,7 @@ function InvestmentLogsSection({ accountId }: { accountId: string }) {
 
             {isAdding && (
                 <div className="bg-white rounded-2xl w-full max-w-md p-6 shadow-xl mb-4 animate-in fade-in zoom-in duration-200">
-                    <h3 className="text-lg font-bold text-gray-900 mb-4">Add Performance Log</h3>
+                    <h3 className="text-lg font-bold text-gray-900 mb-4">Add to value history</h3>
                     <div className="space-y-3">
                         <input
                             type="date"
@@ -127,21 +120,21 @@ function InvestmentLogsSection({ accountId }: { accountId: string }) {
                         />
                         <div className="flex gap-2">
                             <button
-                                onClick={() => setType('profit')}
-                                className={cn("flex-1 py-2 text-sm font-medium rounded-lg border transition-colors", type === 'profit' ? "bg-blue-50 border-blue-200 text-blue-700" : "border-gray-200 text-gray-600 hover:bg-gray-50")}
-                            >
-                                Profit/Loss
-                            </button>
-                            <button
                                 onClick={() => setType('value')}
                                 className={cn("flex-1 py-2 text-sm font-medium rounded-lg border transition-colors", type === 'value' ? "bg-blue-50 border-blue-200 text-blue-700" : "border-gray-200 text-gray-600 hover:bg-gray-50")}
                             >
-                                Total Value
+                                Worth on this date
+                            </button>
+                            <button
+                                onClick={() => setType('profit')}
+                                className={cn("flex-1 py-2 text-sm font-medium rounded-lg border transition-colors", type === 'profit' ? "bg-blue-50 border-blue-200 text-blue-700" : "border-gray-200 text-gray-600 hover:bg-gray-50")}
+                            >
+                                Gain / loss
                             </button>
                         </div>
                         <input
                             type="number"
-                            placeholder="Amount"
+                            placeholder={type === 'value' ? 'What it was worth' : 'Gain (use minus for a loss)'}
                             value={amount}
                             onChange={(e) => setAmount(e.target.value)}
                             className="w-full p-2 bg-gray-50 rounded-lg border border-gray-200 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
@@ -181,7 +174,7 @@ function InvestmentLogsSection({ accountId }: { accountId: string }) {
                             <div>
                                 <div className="flex items-center space-x-2">
                                     <span className={cn("text-xs font-bold px-2 py-0.5 rounded-md uppercase", log.type === 'profit' ? (log.amount >= 0 ? "bg-green-100 text-green-700" : "bg-red-100 text-red-700") : "bg-blue-100 text-blue-700")}>
-                                        {log.type === 'profit' ? 'P/L' : 'VAL'}
+                                        {log.type === 'profit' ? 'Gain' : 'Worth'}
                                     </span>
                                     <span className="text-xs text-gray-500">{format(new Date(log.date), 'MMM dd, yyyy')}</span>
                                 </div>
@@ -214,6 +207,8 @@ export function AccountDetails() {
     const { accounts, transactions, investmentLogs, updateAccount, deleteAccount, getCreditCardStats } = useFinanceStore(useShallow((s) => ({ accounts: s.accounts, transactions: s.transactions, investmentLogs: s.investmentLogs, updateAccount: s.updateAccount, deleteAccount: s.deleteAccount, getCreditCardStats: s.getCreditCardStats })));
 
     const account = accounts.find(a => a.id === id);
+    // Market value for investment accounts (undefined for bank accounts and cards)
+    const valuation = useMemo(() => account && canBeValued(account) ? valueAccount(account, transactions, investmentLogs) : undefined, [account, transactions, investmentLogs]);
 
     const [activeTab, setActiveTab] = useState<'transactions' | 'logs' | 'holdings'>('transactions');
 
@@ -458,16 +453,30 @@ export function AccountDetails() {
                 </div>
                 <div className="flex flex-col items-center py-4 bg-gradient-to-br from-blue-600 to-blue-800 rounded-2xl text-white shadow-lg">
                     <p className="text-blue-100 text-sm font-medium mb-1 uppercase tracking-wider">
-                        {account.type === 'credit' ? 'Amount Owed' : 'Current Balance'}
+                        {account.type === 'credit' ? 'Amount Owed' : valuation && valuation.source !== 'none' ? 'Worth now' : 'Current Balance'}
                     </p>
                     <h2 className="text-4xl font-bold tracking-tight">
                         {formatCurrency(
                             account.type === 'credit'
                                 // Same figure as the Accounts list (respects bill-payment and excluded flags)
                                 ? (() => { const s = getCreditCardStats(account.id); return s.billed + s.unbilled; })()
-                                : account.balance
+                                : valuation ? valuation.value : account.balance
                         )}
                     </h2>
+                    {valuation && (
+                        <div className="mt-1 flex flex-col items-center gap-1.5 text-xs text-blue-100">
+                            {valuation.source !== 'none' && (
+                                <span className="tabular-nums">
+                                    Invested {formatCurrency(valuation.invested)} · {valuation.gain >= 0 ? '+' : '−'}{formatCurrency(Math.abs(valuation.gain))}
+                                    {valuation.gainPct !== undefined && ` (${Math.abs(valuation.gainPct).toFixed(1)}%)`}
+                                    {valuation.asOf && ` · as of ${format(new Date(valuation.asOf + 'T00:00:00'), 'd MMM')}`}
+                                </span>
+                            )}
+                            <button onClick={() => navigate('/accounts/values')} className={cn('font-semibold rounded-lg px-2.5 py-1', valuation.stale ? 'bg-amber-400 text-amber-950' : 'bg-white/15 hover:bg-white/25')}>
+                                {valuation.source === 'none' ? 'Add current value' : valuation.stale ? 'Value out of date · Update' : 'Update value'}
+                            </button>
+                        </div>
+                    )}
                     <p className="text-blue-200 text-sm mt-1 capitalize">{account.type === 'fixed-deposit' ? 'Fixed Deposit' : account.type}</p>
 
                     {/* Account Specific Details */}
@@ -531,7 +540,7 @@ export function AccountDetails() {
                                 activeTab === 'logs' ? "bg-white text-gray-900 shadow-sm" : "text-gray-500 hover:text-gray-700"
                             )}
                         >
-                            Logs
+                            Value history
                         </button>
                     )}
                 </div>
@@ -642,9 +651,9 @@ export function AccountDetails() {
                 <div className="flex-1 flex flex-col min-h-0 bg-white">
                     <div className="p-4 bg-gray-50 border-b border-gray-100 flex justify-between items-center">
                         <div>
-                            <p className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter mb-1">Total Logged Value</p>
-                            <h3 className="text-xl font-bold text-gray-900">
-                                {formatCurrency(investmentLogs.filter(l => l.accountId === account.id).reduce((sum, l) => sum + (l.type === 'profit' ? l.amount : 0), 0))}
+                            <p className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter mb-1">Gain so far</p>
+                            <h3 className={cn('text-xl font-bold', (valuation?.gain ?? 0) >= 0 ? 'text-emerald-600' : 'text-rose-600')}>
+                                {(valuation?.gain ?? 0) >= 0 ? '+' : '−'}{formatCurrency(Math.abs(valuation?.gain ?? 0))}
                             </h3>
                         </div>
                         <div className="text-right">

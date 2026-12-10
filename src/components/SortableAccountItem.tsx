@@ -5,6 +5,7 @@ import { cn } from '../lib/utils';
 import { type Account, type AccountType } from '../types';
 import { Check, Building, Banknote, CreditCard, Wallet, TrendingUp, PieChart, MapPin, Shield, PiggyBank, Landmark, Briefcase, Smartphone } from 'lucide-react';
 import { memo } from 'react';
+import type { Valuation } from '../lib/valuation';
 
 interface SortableAccountItemProps {
     account: Account;
@@ -16,6 +17,8 @@ interface SortableAccountItemProps {
     formatCurrency: (amount: number) => string;
     spentAmount: number;
     creditStats?: { billed: number; unbilled: number };
+    /** Market value of an investment account, when one has been recorded */
+    valuation?: Valuation;
 }
 
 // Memoized: a row re-renders only when its own props change
@@ -28,7 +31,8 @@ export const SortableAccountItem = memo(function SortableAccountItem({
     isBalanceHidden,
     formatCurrency,
     spentAmount,
-    creditStats
+    creditStats,
+    valuation
 }: SortableAccountItemProps) {
     const {
         attributes,
@@ -63,6 +67,9 @@ export const SortableAccountItem = memo(function SortableAccountItem({
             default: return <Building {...iconProps} />;
         }
     };
+
+    const hidden = isBalanceHidden && !account.isPrimary;
+    const valued = valuation !== undefined && valuation.source !== 'none';
 
     return (
         <div
@@ -158,16 +165,23 @@ export const SortableAccountItem = memo(function SortableAccountItem({
                         })()}
                     </span>
                 )}
-                {(account.type === 'stock' || account.type === 'mutual-fund') && account.currentAmount !== undefined && (
+                {valued && (
                     <span className="text-[9px] text-gray-500 mb-0.5 uppercase tracking-wide">
-                        Inv: {isBalanceHidden && !account.isPrimary ? '•••••' : formatCurrency(spentAmount)}
+                        Inv: {hidden ? '•••••' : formatCurrency(valuation.invested)}
                     </span>
                 )}
                 <p className={cn("text-[15px] font-bold", spentAmount < 0 && account.type !== 'credit' ? "text-red-600" : "text-gray-900")}>
-                    {isBalanceHidden && !account.isPrimary 
-                        ? '•••••' 
-                        : formatCurrency((account.type === 'stock' || account.type === 'mutual-fund') && account.currentAmount !== undefined ? account.currentAmount : spentAmount)}
+                    {hidden ? '•••••' : formatCurrency(valued ? valuation.value : spentAmount)}
                 </p>
+                {valued && !hidden && (
+                    <span className={cn('text-[10px] font-semibold tabular-nums', valuation.gain >= 0 ? 'text-emerald-600' : 'text-rose-600')}>
+                        {valuation.gain >= 0 ? '+' : '−'}{formatCurrency(Math.abs(valuation.gain))}
+                        {valuation.gainPct !== undefined && ` (${Math.abs(valuation.gainPct).toFixed(1)}%)`}
+                    </span>
+                )}
+                {valuation?.stale && !isSelectMode && (
+                    <span className="text-[9px] font-semibold text-amber-600">{valuation.source === 'none' ? 'Add value' : 'Value out of date'}</span>
+                )}
             </div>
         </div>
     );
