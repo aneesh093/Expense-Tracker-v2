@@ -109,6 +109,7 @@ export function Dashboard() {
         return { gain, stale, oldest, valued };
     }, [accounts, valuations, hiddenAccountTypes]);
 
+    const toReview = useFinanceStore((state) => state.captured.length);
     const cardsDue = useMemo(
         () => cardsDueSoon(accounts, (id) => getCreditCardStats(id).billed),
         [accounts, getCreditCardStats, transactions] // eslint-disable-line react-hooks/exhaustive-deps -- card stats change with transactions
@@ -347,6 +348,14 @@ export function Dashboard() {
                     </button>
                 </div>
             </div>
+
+            {/* Payments read from messages, waiting */}
+            {toReview > 0 && (
+                <button onClick={() => navigate('/review')} className="w-full flex items-center justify-between gap-3 p-3.5 bg-white rounded-2xl border border-blue-100 shadow-sm text-left">
+                    <span className="text-sm font-semibold text-gray-900">{toReview} payment{toReview === 1 ? '' : 's'} to review</span>
+                    <span className="text-xs font-semibold text-blue-700">Review →</span>
+                </button>
+            )}
 
             {/* Card bills due soon */}
             {cardsDue.length > 0 && (

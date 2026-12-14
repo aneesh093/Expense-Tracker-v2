@@ -7,6 +7,8 @@ import { splitBill } from '../lib/bills';
 import { readSharedSettings, saveSetting, adoptSharedSettings, restoreSettings, DEFAULT_TYPE_ORDER } from '../lib/settings';
 import { computeCreditCardStats, type CreditCardStats } from '../lib/creditCard';
 import { getLocalYYYYMMDD, clampDayToMonth, getNextMandateExecutionDateStr, isMandateDue, mandatePaymentId, mandateTransaction } from '../lib/mandateDates';
+import { parseMessage } from '../lib/messageParse';
+import { decideCapture, mergeParsed, readRules, accountKey, partyKey, capturedDate, CAPTURE_ACCOUNTS_KEY, CAPTURE_CATEGORIES_KEY, type CapturedMessage, type CaptureRules, type CaptureSource } from '../lib/capture';
 import { isBalanceRestricted, applyTransaction, validateTransaction, changedAccounts, deriveAccounts, withOpening, ok, fail, type TxResult } from '../lib/ledger';
 
 // Credit card stats cache, keyed by the transactions array (a new array on every change)
@@ -26,6 +28,9 @@ const stripBillImage = (t: Transaction): Transaction => {
 
 /** A button on a notice, e.g. Undo. Notices with one hide themselves after a few seconds. */
 export type NoticeAction = { label: string; run: () => void };
+
+export type CaptureOutcome = { result: 'added' | 'merged' | 'duplicate' | 'unreadable'; item?: CapturedMessage };
+export type CaptureChoice = { accountId: string; category: string; note: string; date: string };
 
 interface FinanceState {
     accounts: Account[];
@@ -78,6 +83,13 @@ interface FinanceState {
     addInvestmentLog: (log: InvestmentLog) => void;
     /** Record what investment accounts are worth on `date` (yyyy-MM-dd), all saved together. */
     recordInvestmentValues: (values: { accountId: string; value: number }[], date: string) => Promise<TxResult>;
+
+    // Payments read from messages, waiting in "To review"
+    captured: CapturedMessage[];
+    captureRules: CaptureRules;
+    captureMessage: (text: string, source: CaptureSource) => Promise<CaptureOutcome>;
+    addCaptured: (id: string, choice: CaptureChoice) => Promise<TxResult>;
+    dismissCaptured: (id: string) => Promise<void>;
     deleteInvestmentLog: (id: string, reason?: string) => void;
 
     addEventLog: (log: EventLog) => void;
@@ -264,8 +276,13 @@ function followDatabase(set: StoreSet, get: StoreGet) {
         follow(dbHelpers.getInvestmentLogs, (investmentLogs) => set({ investmentLogs })),
         follow(dbHelpers.getAllEventLogs, (eventLogs) => set({ eventLogs })),
         follow(dbHelpers.getAllEventPlans, (eventPlans) => set({ eventPlans })),
+        follow(() => db.captured.where('status').equals('new').toArray(), (rows) => {
+            set({ captured: rows.sort((a, b) => capturedDate(b).localeCompare(capturedDate(a))) });
+        }),
         follow(() => db.settings.toArray(), (rows) => {
             adoptSharedSettings(rows);
+            const rules = readRules(rows);
+            if (JSON.stringify(rules) !== JSON.stringify(get().captureRules)) set({ captureRules: rules });
             const latest = readSharedSettings();
             const state = get();
             // Compare with the store, not localStorage: another tab of this browser has already updated that
@@ -286,6 +303,8 @@ export const useFinanceStore = create<FinanceState>()((set, get) => ({
     mandates: [],
     auditTrails: [],
     investmentLogs: [],
+    captured: [],
+    captureRules: { accounts: {}, categories: {} },
     eventLogs: [],
     eventPlans: [],
     isInitialized: false,
@@ -871,6 +890,67 @@ export const useFinanceStore = create<FinanceState>()((set, get) => ({
         }
         set((state) => ({ investmentLogs: [...logs, ...state.investmentLogs] }));
         return ok();
+    },
+
+    captureMessage: async (text, source) => {
+        const parsed = parseMessage(text);
+        if (!parsed) return { result: 'unreadable' };
+        const receivedAt = new Date().toISOString();
+        try {
+            return await db.transaction('rw', db.captured, async () => {
+                const since = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString();
+                const recent = await db.captured.where('receivedAt').above(since).toArray();
+                const decision = decideCapture(recent, text, parsed, receivedAt);
+                if (decision.action === 'duplicate') return { result: 'duplicate', item: decision.of } as CaptureOutcome;
+                if (decision.action === 'merge') {
+                    const item = { ...decision.into, parsed: mergeParsed(decision.into.parsed, parsed), text: `${decision.into.text}\n\n${text}` };
+                    await db.captured.put(item);
+                    return { result: 'merged', item } as CaptureOutcome;
+                }
+                const item: CapturedMessage = { id: crypto.randomUUID(), text, source, receivedAt, parsed, status: 'new' };
+                await db.captured.add(item);
+                // Reviewed ones are kept a month, to recognise the same message arriving again
+                const monthAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+                await db.captured.where('receivedAt').below(monthAgo).filter((c) => c.status !== 'new').delete();
+                return { result: 'added', item } as CaptureOutcome;
+            });
+        } catch (e) {
+            console.error(e);
+            return { result: 'unreadable' };
+        }
+    },
+
+    addCaptured: async (id, choice) => {
+        const item = await db.captured.get(id);
+        if (!item || item.status !== 'new') return fail('This payment was already reviewed.');
+        const transactionId = crypto.randomUUID();
+        const result = get().addTransaction({
+            id: transactionId,
+            type: item.parsed.kind,
+            accountId: choice.accountId,
+            amount: item.parsed.amount,
+            category: choice.category,
+            date: choice.date,
+            note: choice.note.trim() || undefined,
+        });
+        if (!result.ok) return result;
+        await db.captured.update(id, { status: 'added', transactionId });
+        // Remember the choices for next time
+        const rules = get().captureRules;
+        const accounts = { ...rules.accounts, [accountKey(item.parsed)]: choice.accountId };
+        saveSetting(CAPTURE_ACCOUNTS_KEY, JSON.stringify(accounts));
+        const party = partyKey(item.parsed.party);
+        let categories = rules.categories;
+        if (party) {
+            categories = { ...categories, [`${item.parsed.kind}:${party}`]: choice.category };
+            saveSetting(CAPTURE_CATEGORIES_KEY, JSON.stringify(categories));
+        }
+        set({ captureRules: { accounts, categories } });
+        return ok();
+    },
+
+    dismissCaptured: async (id) => {
+        await db.captured.update(id, { status: 'dismissed' });
     },
 
     deleteInvestmentLog: (id, reason) => {

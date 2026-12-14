@@ -1,12 +1,13 @@
 import Dexie, { type Table } from 'dexie';
 import dexieCloud from 'dexie-cloud-addon';
 import { withOpening } from './ledger';
+import type { CapturedMessage } from './capture';
 
 /** Address of the sync database (not a secret). Set VITE_DEXIE_CLOUD_URL to "" to build without sync. */
 export const CLOUD_URL: string = import.meta.env.VITE_DEXIE_CLOUD_URL ?? 'https://zb7e1snxo.dexie.cloud';
 
 /** The app's own tables. Sync adds internal ones (login tokens etc.) that must never end up in a backup. */
-export const DATA_TABLES = ['accounts', 'transactions', 'categories', 'events', 'mandates', 'auditTrails', 'investmentLogs', 'eventLogs', 'eventPlans', 'settings', 'bills'];
+export const DATA_TABLES = ['accounts', 'transactions', 'categories', 'events', 'mandates', 'auditTrails', 'investmentLogs', 'eventLogs', 'eventPlans', 'settings', 'bills', 'captured'];
 import { type Account, type Transaction, type Category, type Event, type Mandate, type AuditTrail, type InvestmentLog, type EventLog, type EventPlan, type Bill } from '../types';
 
 export class FinanceDatabase extends Dexie {
@@ -21,6 +22,7 @@ export class FinanceDatabase extends Dexie {
     eventPlans!: Table<EventPlan, string>;
     bills!: Table<Bill, string>;
     settings!: Table<{ id: string; value: string }, string>;
+    captured!: Table<CapturedMessage, string>;
 
     constructor() {
         super('FinanceDB', CLOUD_URL ? { addons: [dexieCloud] } : undefined);
@@ -111,6 +113,9 @@ export class FinanceDatabase extends Dexie {
 
         // Version 11: bill photos in their own table (keyed by transaction id)
         this.version(11).stores({ bills: 'id' });
+
+        // Version 12: payments read from messages, waiting to be reviewed
+        this.version(12).stores({ captured: 'id, status, receivedAt' });
 
         if (CLOUD_URL) {
             this.cloud.configure({
