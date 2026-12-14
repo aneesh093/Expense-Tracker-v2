@@ -2,7 +2,7 @@ import { useNavigate } from 'react-router-dom';
 import {
     ArrowLeft, Layers, ChevronRight, Clock, PieChart,
     Settings2, Info, BookOpen, Shield,
-    HardDrive, Cloud, ListTree, ArrowUpDown, type LucideIcon
+    HardDrive, Cloud, ListTree, ArrowUpDown, MessageSquareText, type LucideIcon
 } from 'lucide-react';
 import { useFinanceStore } from '../store/useFinanceStore';
 import { useShallow } from 'zustand/react/shallow';
@@ -130,6 +130,14 @@ export function Settings() {
                         path="/settings/reports"
                         iconBg="bg-pink-50"
                         iconColor="text-pink-600"
+                    />
+                    <SettingItem
+                        icon={MessageSquareText}
+                        title="Auto-add payments"
+                        description="Read bank SMS and UPI app notifications"
+                        path="/settings/capture"
+                        iconBg="bg-sky-50"
+                        iconColor="text-sky-600"
                     />
                 </SettingGroup>
 

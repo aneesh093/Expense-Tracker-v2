@@ -14,6 +14,12 @@ export default defineConfig({
         short_name: 'Finance',
         description: 'Track your expenses, budgets and trips',
         theme_color: '#ffffff',
+        // "Share" a bank SMS to the app; it's read from the app's offline copy, not the server
+        share_target: {
+          action: '/capture',
+          method: 'GET',
+          params: { title: 'title', text: 'text' }
+        },
         icons: [
           {
             src: 'pwa-192x192.png',

@@ -29,6 +29,9 @@ const UserGuide = lazy(() => import('./pages/UserGuide').then((m) => ({ default:
 const Activity = lazy(() => import('./pages/Activity').then((m) => ({ default: m.Activity })));
 const Budgets = lazy(() => import('./pages/Budgets').then((m) => ({ default: m.Budgets })));
 const SyncSettings = lazy(() => import('./pages/SyncSettings').then((m) => ({ default: m.SyncSettings })));
+const Capture = lazy(() => import('./pages/Capture').then((m) => ({ default: m.Capture })));
+const ReviewCaptured = lazy(() => import('./pages/ReviewCaptured').then((m) => ({ default: m.ReviewCaptured })));
+const CaptureSettings = lazy(() => import('./pages/CaptureSettings').then((m) => ({ default: m.CaptureSettings })));
 const SecuritySettings = lazy(() => import('./pages/SecuritySettings').then((m) => ({ default: m.SecuritySettings })));
 
 /** Every screen of the app (used by the app's router and by the screen tests). */
@@ -71,6 +74,9 @@ export const routes: RouteObject[] = [
           { path: '/settings/reports', element: <ReportSettings /> },
           { path: '/settings/report-sources', element: <Navigate to="/settings/reports" replace /> },
           { path: '/categories', element: <Categories /> },
+          { path: '/capture', element: <Capture /> },
+          { path: '/review', element: <ReviewCaptured /> },
+          { path: '/settings/capture', element: <CaptureSettings /> },
           { path: '*', element: <Navigate to="/" replace /> },
         ],
       },
