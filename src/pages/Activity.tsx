@@ -161,7 +161,7 @@ export function Activity() {
                                                 <span className="truncate">{t.note || t.category}</span>
                                                 {hasBillPhoto(t) && <Paperclip size={12} className="text-blue-500 shrink-0" />}
                                                 {refund && <span className="text-[9px] font-bold uppercase text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded shrink-0">Refund</span>}
-                                                {t.excludeFromBalance && <span className="text-[9px] font-bold uppercase text-gray-500 bg-gray-100 px-1.5 py-0.5 rounded shrink-0">Manual</span>}
+                                                {(t.excludeFromBalance || t.paidOutsideApp) && <span className="text-[9px] font-bold uppercase text-gray-500 bg-gray-100 px-1.5 py-0.5 rounded shrink-0">Manual</span>}
                                             </span>
                                             <span className="block text-[11px] text-gray-500 truncate">
                                                 {format(new Date(t.date), 'h:mm a')} · {accountName.get(t.accountId) ?? 'Deleted account'}

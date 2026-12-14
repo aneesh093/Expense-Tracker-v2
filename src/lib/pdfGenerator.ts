@@ -245,7 +245,7 @@ export const generateReportPDF = (data: ReportData) => {
                 const expense = accTransactions.reduce((sum, t) => t.accountId === acc.id && t.type === 'expense' ? sum + t.amount : sum, 0);
                 const transfers = accTransactions.reduce((sum, t) => {
                     if (t.type === 'transfer') {
-                        if (t.accountId === acc.id) return sum - t.amount;
+                        if (t.accountId === acc.id) return t.paidOutsideApp ? sum : sum - t.amount;
                         if (t.toAccountId === acc.id) return sum + t.amount;
                     }
                     return sum;

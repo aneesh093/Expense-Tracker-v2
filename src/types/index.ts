@@ -73,6 +73,7 @@ export interface Transaction {
     eventId?: string; // For event-based tracking
     excludeFromBalance?: boolean;
     isBillPayment?: boolean; // Flag for credit card bill payments
+    paidOutsideApp?: boolean; // Transfer whose money left from outside the app: only the destination's balance changes
     isAdjustment?: boolean; // Flag for credit card adjustment transactions (added to billed amount)
     isRefund?: boolean; // Income that gives back money for an earlier purchase; its category is an EXPENSE category
     sectionId?: string; // Optional subsection of the source account

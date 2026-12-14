@@ -6,7 +6,8 @@ import { useShallow } from 'zustand/react/shallow';
 import { isAccountTypeHidden } from '../lib/accountTypes';
 import { spendByDay } from '../lib/spending';
 import { monthBudgets } from '../lib/budgets';
-import { cardsDueSoon } from '../lib/cardDue';
+import { cardsDueSoon, type CardDue } from '../lib/cardDue';
+import { PayBillSheet } from '../components/PayBillSheet';
 import { getLocalYYYYMMDD } from '../lib/mandateDates';
 import {
     format,
@@ -49,6 +50,7 @@ export function Dashboard() {
         investmentLogs
     } = useFinanceStore(useShallow((s) => ({ categories: s.categories, accounts: s.accounts, transactions: s.transactions, events: s.events, isBalanceHidden: s.isBalanceHidden, toggleBalanceHidden: s.toggleBalanceHidden, hiddenAccountTypes: s.hiddenAccountTypes, getCreditCardStats: s.getCreditCardStats, investmentLogs: s.investmentLogs })));
 
+    const [payingBill, setPayingBill] = useState<CardDue | null>(null);
     const [spendViewMode, setSpendViewMode] = useState<'week' | 'month'>('week');
     const [weekOffset, setWeekOffset] = useState(0);
     const [monthOffset, setMonthOffset] = useState(0);
@@ -350,7 +352,8 @@ export function Dashboard() {
             {cardsDue.length > 0 && (
                 <section className="bg-white rounded-2xl border border-gray-100 shadow-sm divide-y divide-gray-50" aria-label="Card bills due">
                     {cardsDue.map((c) => (
-                        <button key={c.account.id} onClick={() => navigate(`/accounts/${c.account.id}`)} className="w-full flex items-center justify-between gap-3 p-3.5 text-left">
+                        <div key={c.account.id} className="flex items-center gap-3 p-3.5">
+                            <button onClick={() => navigate(`/accounts/${c.account.id}`)} className="min-w-0 flex-1 flex items-center justify-between gap-3 text-left">
                             <span className="min-w-0">
                                 <span className="block text-sm font-semibold text-gray-900 truncate">{c.account.name} bill</span>
                                 <span className={cn('block text-[11px] font-semibold', c.daysLeft < 0 ? 'text-rose-600' : c.daysLeft <= 3 ? 'text-amber-600' : 'text-gray-500')}>
@@ -358,10 +361,15 @@ export function Dashboard() {
                                 </span>
                             </span>
                             <span className="text-sm font-bold tabular-nums text-gray-900 shrink-0">{isBalanceHidden ? '•••••' : formatCurrency(c.amount)}</span>
-                        </button>
+                            </button>
+                            <button onClick={() => setPayingBill(c)} className="shrink-0 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg px-2.5 py-1.5">
+                                Mark paid
+                            </button>
+                        </div>
                     ))}
                 </section>
             )}
+            {payingBill && <PayBillSheet card={payingBill.account} billed={payingBill.amount} onClose={() => setPayingBill(null)} />}
 
             {/* Budgets this month */}
             {budgetLines.length > 0 && (
