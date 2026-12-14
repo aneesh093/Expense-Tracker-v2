@@ -46,7 +46,7 @@ export function applyTransaction(accounts: Account[], t: Transaction, sign: 1 | 
     if (t.excludeFromBalance) return accounts;
     return accounts.map((acc) => {
         let next = acc;
-        if (acc.id === t.accountId) {
+        if (acc.id === t.accountId && !t.paidOutsideApp) {
             const delta = sign * sourceDelta(acc, t);
             next = { ...next, balance: round2(next.balance + delta), sections: adjustSection(next, t.sectionId, delta) };
         }
@@ -86,7 +86,7 @@ export function validateTransaction(accounts: Account[], t: Transaction, previou
         }
     }
 
-    if (source && !t.excludeFromBalance && (t.type === 'expense' || t.type === 'transfer') && isBalanceRestricted(source)) {
+    if (source && !t.excludeFromBalance && !t.paidOutsideApp && (t.type === 'expense' || t.type === 'transfer') && isBalanceRestricted(source)) {
         let available = source.balance;
         let where = `"${source.name}"`;
         if (t.sectionId && source.sections) {
@@ -129,7 +129,7 @@ function ledgerEffects(accounts: Account[], transactions: Transaction[]): Map<st
     };
     for (const t of transactions) {
         if (t.excludeFromBalance) continue;
-        apply(t.accountId, t.sectionId, (a) => sourceDelta(a, t));
+        if (!t.paidOutsideApp) apply(t.accountId, t.sectionId, (a) => sourceDelta(a, t));
         if (t.type === 'transfer') apply(t.toAccountId, t.toSectionId, (a) => destinationDelta(a, t));
     }
     return effects;

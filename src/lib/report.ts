@@ -183,6 +183,7 @@ export function openingBalances(
         for (const t of transactions) {
             if (t.excludeFromBalance || new Date(t.date) < periodStart) continue;
             if (t.accountId === acc.id) {
+                if (t.paidOutsideApp) continue; // the money didn't leave this account
                 if (t.type === 'income') change += t.amount;
                 else change -= t.amount; // expense or transfer out
             } else if (t.toAccountId === acc.id && t.type === 'transfer') {

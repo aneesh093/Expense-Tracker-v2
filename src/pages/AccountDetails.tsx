@@ -8,6 +8,7 @@ import { format, subMonths, addMonths } from 'date-fns';
 import { cn, generateId } from '../lib/utils';
 import { type Holding } from '../types';
 import { canBeValued, valueAccount } from '../lib/valuation';
+import { PayBillSheet } from '../components/PayBillSheet';
 
 
 function InvestmentLogsSection({ accountId }: { accountId: string }) {
@@ -219,6 +220,7 @@ export function AccountDetails() {
     const [holdingQty, setHoldingQty] = useState('');
     const [holdingRate, setHoldingRate] = useState('');
     const [isDeletingAccount, setIsDeletingAccount] = useState(false);
+    const [payingBill, setPayingBill] = useState(false);
 
     const handleAddHolding = () => {
         if (!account || !holdingName || !holdingQty || !holdingRate) return;
@@ -478,6 +480,20 @@ export function AccountDetails() {
                         </div>
                     )}
                     <p className="text-blue-200 text-sm mt-1 capitalize">{account.type === 'fixed-deposit' ? 'Fixed Deposit' : account.type}</p>
+                    {account.type === 'credit' && (() => {
+                        const { billed, unbilled } = getCreditCardStats(account.id);
+                        return (
+                            <div className="mt-3 flex flex-col items-center gap-1.5 text-xs text-blue-100">
+                                <span className="tabular-nums">Billed {formatCurrency(billed)} · Unbilled {formatCurrency(unbilled)}</span>
+                                {billed > 0.005 && (
+                                    <button onClick={() => setPayingBill(true)} className="font-semibold bg-white text-blue-700 hover:bg-blue-50 rounded-lg px-3 py-1.5">
+                                        Mark bill as paid
+                                    </button>
+                                )}
+                                {payingBill && <PayBillSheet card={account} billed={billed} onClose={() => setPayingBill(false)} />}
+                            </div>
+                        );
+                    })()}
 
                     {/* Account Specific Details */}
                     <div className="mt-4 flex flex-wrap gap-3 justify-center text-xs text-blue-200 opacity-90">
@@ -810,7 +826,12 @@ export function AccountDetails() {
                                                         </span>
                                                     )}
                                                 </p>
-                                                <p className="text-xs text-gray-500">{format(new Date(t.date), 'MMM dd, h:mm a')}</p>
+                                                <p className="text-xs text-gray-500">
+                                                    {format(new Date(t.date), 'MMM dd, h:mm a')}
+                                                    {(t.excludeFromBalance || (t.paidOutsideApp && t.accountId === account.id)) && (
+                                                        <span className="ml-1.5 text-[9px] font-bold uppercase text-gray-500 bg-gray-100 px-1.5 py-0.5 rounded" title="Doesn't change this account's balance">Manual</span>
+                                                    )}
+                                                </p>
                                             </div>
                                         </div>
                                         <span className={cn(
