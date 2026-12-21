@@ -72,7 +72,12 @@ export function validateTransaction(accounts: Account[], t: Transaction, previou
 
     if (t.type === 'transfer') {
         if (!t.toAccountId) return fail('Choose the account to transfer to.');
-        if (t.toAccountId === t.accountId) return fail('Source and destination accounts must be different.');
+        if (t.toAccountId === t.accountId) {
+            // Within one account only between two of its sections (moving money from one envelope to another)
+            if (!t.sectionId || !t.toSectionId) return fail('Source and destination accounts must be different. To move money inside one account, choose a section on both sides.');
+            if (t.sectionId === t.toSectionId) return fail('Choose two different sections.');
+            if (source && !isBalanceRestricted(source)) return fail('Money can be moved between sections of bank, cash and wallet accounts only.');
+        }
         const keepsDeletedDest = !!previous && previous.toAccountId === t.toAccountId;
         if (!accounts.some((a) => a.id === t.toAccountId) && !keepsDeletedDest) {
             return fail('Choose the account to transfer to.');
