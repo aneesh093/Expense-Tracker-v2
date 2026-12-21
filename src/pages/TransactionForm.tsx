@@ -489,7 +489,7 @@ export function TransactionForm() {
             isBillPayment: type === 'transfer' && isToCreditCard ? isBillPayment : undefined,
             isAdjustment: type === 'expense' && isCreditCard ? isAdjustment : undefined,
             isRefund: type === 'income' && isRefundEntry ? true : undefined,
-            billImage: type === 'expense' ? billImage : undefined
+            billImage: type !== 'transfer' ? billImage : undefined
         };
 
         const result = isEditing && id ? editTransaction(id, transactionData) : addTransaction(transactionData);
@@ -508,7 +508,7 @@ export function TransactionForm() {
                 type,
                 category: selectedCategory,
                 date: transactionDate,
-                billImage: type === 'expense' ? billImage : undefined,
+                billImage: type !== 'transfer' ? billImage : undefined,
             });
         } else if (!addAnother) {
             // Plain "Save": done, go back to where the transaction was started
@@ -873,13 +873,13 @@ export function TransactionForm() {
                     />
                 </div>
 
-                {/* Bill Attachment (Only for Expense type) */}
-                {type === 'expense' && (
+                {/* Bill / receipt photo (expenses and income) */}
+                {type !== 'transfer' && (
                     <div className="bg-gray-50 border border-gray-100 p-4 rounded-xl space-y-3">
                         <div className="flex items-center justify-between">
                             <div className="flex flex-col">
-                                <span className="text-gray-500 text-sm font-medium">Attach Bill</span>
-                                <span className="text-gray-400 text-[10px] font-medium leading-tight">Optional proof of expense</span>
+                                <span className="text-gray-500 text-sm font-medium">{type === 'income' ? 'Attach Receipt' : 'Attach Bill'}</span>
+                                <span className="text-gray-400 text-[10px] font-medium leading-tight">{type === 'income' ? 'Optional proof of income, e.g. payslip or invoice' : 'Optional proof of expense'}</span>
                             </div>
                             {billImage ? (
                                 <button
@@ -887,7 +887,7 @@ export function TransactionForm() {
                                     onClick={() => setBillImage(undefined)}
                                     className="text-xs text-red-500 font-bold hover:text-red-700 transition-colors"
                                 >
-                                    Remove Bill
+                                    {type === 'income' ? 'Remove Receipt' : 'Remove Bill'}
                                 </button>
                             ) : (
                                 <label className="cursor-pointer bg-blue-50 text-blue-600 hover:bg-blue-100 px-3 py-1.5 rounded-lg text-xs font-bold transition-all active:scale-95">
@@ -906,7 +906,7 @@ export function TransactionForm() {
                             <div className="relative group rounded-xl overflow-hidden border border-gray-200 w-fit max-w-full">
                                 <img
                                     src={billImage}
-                                    alt="Bill attachment"
+                                    alt={type === 'income' ? 'Receipt attachment' : 'Bill attachment'}
                                     className="max-h-40 rounded-xl object-contain cursor-pointer hover:opacity-90 transition-opacity"
                                     onClick={() => setShowFullBill(true)}
                                 />
