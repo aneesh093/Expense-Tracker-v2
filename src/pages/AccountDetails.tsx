@@ -521,6 +521,15 @@ export function AccountDetails() {
                                         <span className="text-white font-bold">{formatCurrency(sec.amount)}</span>
                                     </div>
                                 ))}
+                                {account.type !== 'credit' && account.type !== 'loan' && (() => {
+                                    const rest = Math.round((account.balance - account.sections.reduce((sum, sec) => sum + sec.amount, 0)) * 100) / 100;
+                                    return (
+                                        <div className="flex justify-between items-center text-sm pt-1 border-t border-white/20">
+                                            <span className="text-blue-100 font-medium">{rest < 0 ? 'Sections exceed the balance by' : 'Not in a section'}</span>
+                                            <span className={rest < 0 ? 'text-amber-200 font-bold' : 'text-blue-100 font-bold'}>{formatCurrency(Math.abs(rest))}</span>
+                                        </div>
+                                    );
+                                })()}
                             </div>
                         </div>
                     )}
@@ -791,6 +800,12 @@ export function AccountDetails() {
                             accountTransactions.map((t) => {
                                 const isTransfer = t.type === 'transfer';
                                 const isIncomingTransfer = isTransfer && t.toAccountId === id;
+                                // Between two sections of this account: the balance doesn't change
+                                const isSectionMove = isTransfer && t.accountId === id && t.toAccountId === id;
+                                const sectionName = (sid?: string) => account.sections?.find((sec) => sec.id === sid)?.name;
+                                const sectionLabel = isSectionMove
+                                    ? [sectionName(t.sectionId), sectionName(t.toSectionId)].filter(Boolean).join(' → ')
+                                    : sectionName(t.accountId === id ? t.sectionId : t.toSectionId);
                                 // Effective type for this account view
                                 const effectiveType = isTransfer
                                     ? (isIncomingTransfer ? 'income' : 'expense')
@@ -819,7 +834,7 @@ export function AccountDetails() {
                                             </div>
                                             <div>
                                                 <p className="font-semibold text-gray-900 text-sm flex items-center gap-1.5">
-                                                    {t.note || (isTransfer ? (isIncomingTransfer ? "Transfer In" : "Transfer Out") : t.category)}
+                                                    {t.note || (isSectionMove ? 'Moved between sections' : isTransfer ? (isIncomingTransfer ? "Transfer In" : "Transfer Out") : t.category)}
                                                     {!isTransfer && hasBillPhoto(t) && (
                                                         <span title="Bill Attached" className="text-blue-500 shrink-0 inline-flex items-center">
                                                             <Paperclip size={12} className="stroke-[2.5]" />
@@ -828,6 +843,7 @@ export function AccountDetails() {
                                                 </p>
                                                 <p className="text-xs text-gray-500">
                                                     {format(new Date(t.date), 'MMM dd, h:mm a')}
+                                                    {sectionLabel && <span className="ml-1.5 text-[10px] font-semibold text-indigo-600 bg-indigo-50 px-1.5 py-0.5 rounded">{sectionLabel}</span>}
                                                     {(t.excludeFromBalance || (t.paidOutsideApp && t.accountId === account.id)) && (
                                                         <span className="ml-1.5 text-[9px] font-bold uppercase text-gray-500 bg-gray-100 px-1.5 py-0.5 rounded" title="Doesn't change this account's balance">Manual</span>
                                                     )}
@@ -836,9 +852,9 @@ export function AccountDetails() {
                                         </div>
                                         <span className={cn(
                                             "font-bold text-sm",
-                                            effectiveType === 'expense' ? "text-gray-900" : "text-green-600"
+                                            isSectionMove ? "text-indigo-600" : effectiveType === 'expense' ? "text-gray-900" : "text-green-600"
                                         )}>
-                                            {effectiveType === 'expense' ? '-' : '+'}{formatCurrency(t.amount)}
+                                            {isSectionMove ? '' : effectiveType === 'expense' ? '-' : '+'}{formatCurrency(t.amount)}
                                         </span>
                                     </div>
                                 );

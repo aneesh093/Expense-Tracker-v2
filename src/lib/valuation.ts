@@ -33,6 +33,7 @@ export function investedAt(account: Account, transactions: Transaction[], date: 
     const t0 = date.getTime();
     for (const t of transactions) {
         if (t.excludeFromBalance || new Date(t.date).getTime() <= t0) continue;
+        if (t.accountId === account.id && t.toAccountId === account.id) continue; // between its own sections
         if (t.accountId === account.id) later += t.type === 'income' ? t.amount : -t.amount;
         else if (t.toAccountId === account.id && t.type === 'transfer') later += t.amount;
     }

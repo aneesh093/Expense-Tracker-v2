@@ -403,6 +403,16 @@ export function TransactionForm() {
         return accBal;
     }, [selectedAccount, isBalanceRestricted, existingTransaction, selectedAccountId, sectionId]);
 
+    // Money in the account that isn't in any section (what "no section" spends)
+    const unassigned = useMemo(() => {
+        if (!selectedAccount?.sections?.length || !isBalanceRestricted) return undefined;
+        const inSections = selectedAccount.sections.reduce((sum, sec) => sum + sec.amount, 0);
+        let free = selectedAccount.balance - inSections;
+        const old = existingTransaction;
+        if (old && !old.excludeFromBalance && !old.sectionId && old.accountId === selectedAccountId && (old.type === 'expense' || old.type === 'transfer')) free += old.amount;
+        return Math.max(0, Math.round(free * 100) / 100);
+    }, [selectedAccount, isBalanceRestricted, existingTransaction, selectedAccountId]);
+
     const parsedAmount = parseFloat(amount || '0');
     // Transfers out are limited by the balance too, not only expenses
     const isOverBalance = (type === 'expense' || type === 'transfer') && !excludeFromBalance && isBalanceRestricted && parsedAmount > availableBalance;
@@ -463,8 +473,8 @@ export function TransactionForm() {
                 alert("Please select a destination account!");
                 return;
             }
-            if (toAccountId === selectedAccountId) {
-                alert("Source and destination accounts must be different!");
+            if (toAccountId === selectedAccountId && (!sectionId || !toSectionId || sectionId === toSectionId)) {
+                alert(sectionId && sectionId === toSectionId ? 'Choose two different sections.' : 'To move money inside one account, choose the section it comes from and the section it goes to.');
                 return;
             }
         }
@@ -696,7 +706,7 @@ export function TransactionForm() {
                                 onChange={(e) => setSectionId(e.target.value)}
                                 className="appearance-none bg-transparent font-medium text-gray-900 pr-8 text-right focus:outline-none cursor-pointer"
                             >
-                                <option value="">None</option>
+                                <option value="">{unassigned !== undefined ? `Not in a section (${formatCurrency(unassigned)})` : 'None'}</option>
                                 {selectedAccount.sections.map(sec => (
                                     <option key={sec.id} value={sec.id}>{sec.name} ({formatCurrency(sec.amount)})</option>
                                 ))}
@@ -704,6 +714,12 @@ export function TransactionForm() {
                             <ChevronDown size={16} className="absolute right-0 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
                         </div>
                     </div>
+                )}
+
+                {!sectionId && unassigned !== undefined && !excludeFromBalance && (type === 'expense' || type === 'transfer') && parsedAmount > unassigned + 0.005 && (
+                    <p className="-mt-2 px-1 text-[11px] font-medium text-amber-700">
+                        Only {formatCurrency(unassigned)} of this account isn't in a section. Choose the section this comes from, so the sections stay right.
+                    </p>
                 )}
 
                 {/* Category Select OR To Account Select */}
@@ -718,10 +734,11 @@ export function TransactionForm() {
                             >
                                 <option value="" disabled>Select Account</option>
                                 {accounts
-                                    .filter(acc => acc.id !== selectedAccountId)
+                                    // The same account only to move money between its sections
+                                    .filter(acc => acc.id !== selectedAccountId || ((acc.sections?.length ?? 0) >= 2 && acc.type !== 'credit' && acc.type !== 'loan'))
                                     .sort((a, b) => a.name.localeCompare(b.name))
                                     .map(acc => (
-                                        <option key={acc.id} value={acc.id}>{acc.name}</option>
+                                        <option key={acc.id} value={acc.id}>{acc.id === selectedAccountId ? `${acc.name} (another section)` : acc.name}</option>
                                     ))}
                             </select>
                             <ChevronDown size={16} className="absolute right-0 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
@@ -740,7 +757,7 @@ export function TransactionForm() {
                                 className="appearance-none bg-transparent font-medium text-gray-900 pr-8 text-right focus:outline-none cursor-pointer"
                             >
                                 <option value="">None</option>
-                                {targetAccount.sections.map(sec => (
+                                {targetAccount.sections.filter(sec => targetAccount.id !== selectedAccountId || sec.id !== sectionId).map(sec => (
                                     <option key={sec.id} value={sec.id}>{sec.name} ({formatCurrency(sec.amount)})</option>
                                 ))}
                             </select>

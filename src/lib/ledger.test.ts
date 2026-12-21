@@ -164,3 +164,32 @@ describe('calculated balances', () => {
         expect(deriveAccounts([sav], past)).toEqual([sav]);
     });
 });
+
+describe('moving money between sections of one account', () => {
+    const sav = acc('sav', 'savings', 1000, {
+        openingBalance: 1000,
+        sections: [{ id: 'food', name: 'Food', amount: 400 }, { id: 'rent', name: 'Rent', amount: 500 }],
+        openingSections: { food: 400, rent: 500 },
+    });
+    const move = (amount: number, extra: Partial<Transaction> = {}) =>
+        tx({ type: 'transfer', accountId: 'sav', toAccountId: 'sav', amount, sectionId: 'food', toSectionId: 'rent', ...extra });
+
+    it('moves it between the sections and leaves the balance alone', () => {
+        const [after] = deriveAccounts([sav], [move(150)]);
+        expect(after.balance).toBe(1000);
+        expect(after.sections!.map((s) => s.amount)).toEqual([250, 650]);
+    });
+
+    it('needs two different sections, and no more than the section holds', () => {
+        expect(validateTransaction([sav], move(150)).ok).toBe(true);
+        expect(validateTransaction([sav], move(401)).ok).toBe(false);
+        expect(validateTransaction([sav], move(10, { toSectionId: 'food' })).ok).toBe(false);
+        expect(validateTransaction([sav], move(10, { toSectionId: undefined })).ok).toBe(false);
+        expect(validateTransaction([sav], move(10, { sectionId: undefined })).ok).toBe(false);
+    });
+
+    it("isn't allowed on cards and loans", () => {
+        const card = acc('cc', 'credit', 0, { sections: [{ id: 'a', name: 'A', amount: 0 }, { id: 'b', name: 'B', amount: 0 }] });
+        expect(validateTransaction([card], tx({ type: 'transfer', accountId: 'cc', toAccountId: 'cc', amount: 5, sectionId: 'a', toSectionId: 'b' })).ok).toBe(false);
+    });
+});

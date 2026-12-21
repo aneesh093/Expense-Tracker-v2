@@ -110,3 +110,11 @@ describe('monthToAutoReport', () => {
         expect(monthToAutoReport(new Date(2027, 0, 3), '2026-11')).toMatchObject({ key: '2026-12' });
     });
 });
+
+describe('openingBalances: moves between sections', () => {
+    it('a move inside one account changes nothing', () => {
+        const sav = { id: 'sav', name: 'Sav', type: 'savings', balance: 1000, color: '#000' } as Account;
+        const move = { id: 'm', type: 'transfer', accountId: 'sav', toAccountId: 'sav', amount: 300, category: 'Transfer', date: new Date(2026, 11, 10).toISOString(), sectionId: 'a', toSectionId: 'b' } as Transaction;
+        expect(openingBalances([sav], [move], new Date(2026, 11, 1), () => 0).sav).toBe(1000);
+    });
+});

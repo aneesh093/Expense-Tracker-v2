@@ -70,7 +70,8 @@ export function Accounts() {
     const [statementDate, setStatementDate] = useState('');
     const [dueDate, setDueDate] = useState('');
     const [logsRequired, setLogsRequired] = useState(false);
-    const [sections, setSections] = useState<{ id: string; name: string; amount: number }[]>([]);
+    // Amounts are kept as typed ("10." on the way to "10.5") and turned into numbers on save
+    const [sections, setSections] = useState<{ id: string; name: string; amount: string }[]>([]);
 
     const [chosenTab, setActiveTab] = useState<'banking' | 'investments'>('banking');
     // Investments tab falls back to banking while investment accounts are hidden
@@ -168,7 +169,7 @@ export function Accounts() {
         }
 
         setLogsRequired(account.logsRequired || false);
-        setSections(account.sections || []);
+        setSections((account.sections || []).map((sec) => ({ ...sec, amount: sec.amount ? String(sec.amount) : '' })));
         setIsAdding(true);
     }, []);
 
@@ -245,10 +246,27 @@ export function Accounts() {
             return;
         }
 
+        // Rows left empty are dropped; a row with an amount needs a name
+        const cleanSections = sections
+            .map((sec) => ({ id: sec.id, name: sec.name.trim(), amount: Math.round((parseFloat(sec.amount) || 0) * 100) / 100 }))
+            .filter((sec) => sec.name || sec.amount);
+        if (cleanSections.some((sec) => !sec.name)) {
+            alert('Give each section a name.');
+            return;
+        }
+        if (cleanSections.some((sec) => sec.amount < 0)) {
+            alert("A section's amount can't be below zero.");
+            return;
+        }
+        if (new Set(cleanSections.map((sec) => sec.name.toLowerCase())).size < cleanSections.length) {
+            alert('Two sections have the same name.');
+            return;
+        }
+
         // Sections are parts of the balance, so together they can't exceed it
-        const sectionTotal = sections.reduce((sum, s) => sum + (Number(s.amount) || 0), 0);
+        const sectionTotal = cleanSections.reduce((sum, s) => sum + s.amount, 0);
         const balanceValue = parseFloat(balance) || 0;
-        if (type !== 'credit' && type !== 'loan' && sections.length > 0 && sectionTotal > balanceValue + 0.005) {
+        if (type !== 'credit' && type !== 'loan' && cleanSections.length > 0 && sectionTotal > balanceValue + 0.005) {
             alert(`Sections add up to ${sectionTotal.toLocaleString('en-IN')}, which is more than the balance of ${balanceValue.toLocaleString('en-IN')}. Lower a section or raise the balance.`);
             return;
         }
@@ -263,7 +281,7 @@ export function Accounts() {
             includeInNetWorth,
             group: formGroup,
             logsRequired,
-            sections
+            sections: cleanSections
         };
 
         if (type === 'stock' || type === 'mutual-fund') {
@@ -837,7 +855,7 @@ export function Accounts() {
                                     <label className="block text-sm font-medium text-gray-700">Subsections / Envelopes</label>
                                     <button
                                         type="button"
-                                        onClick={(e) => { e.preventDefault(); setSections([...sections, { id: generateId(), name: '', amount: 0 }]); }}
+                                        onClick={(e) => { e.preventDefault(); setSections([...sections, { id: generateId(), name: '', amount: '' }]); }}
                                         className="text-blue-600 hover:bg-blue-100 p-1 rounded transition-colors text-sm font-medium flex items-center space-x-1"
                                     >
                                         <Plus size={16} /> <span>Add</span>
@@ -856,14 +874,19 @@ export function Accounts() {
                                                         setSections(newSections);
                                                     }}
                                                     placeholder="e.g. Food"
+                                                    aria-label="Section name"
                                                     className="flex-1 p-2 bg-white rounded-lg border border-gray-200 focus:ring-2 focus:ring-blue-500 text-sm"
                                                 />
                                                 <input
                                                     type="number"
-                                                    value={section.amount || ''}
+                                                    inputMode="decimal"
+                                                    min="0"
+                                                    step="0.01"
+                                                    aria-label={`Amount in ${section.name || 'section'}`}
+                                                    value={section.amount}
                                                     onChange={(e) => {
                                                         const newSections = [...sections];
-                                                        newSections[index] = { ...newSections[index], amount: parseFloat(e.target.value) || 0 };
+                                                        newSections[index] = { ...newSections[index], amount: e.target.value };
                                                         setSections(newSections);
                                                     }}
                                                     placeholder="0.00"
@@ -883,9 +906,17 @@ export function Accounts() {
                                                 </button>
                                             </div>
                                         ))}
-                                        <div className="text-right text-xs text-gray-500 font-medium pt-1">
-                                            Total: ₹{sections.reduce((sum, s) => sum + s.amount, 0)} / ₹{parseFloat(balance) || 0}
-                                        </div>
+                                        {(() => {
+                                            const total = sections.reduce((sum, s) => sum + (parseFloat(s.amount) || 0), 0);
+                                            const bal = parseFloat(balance) || 0;
+                                            const inr = (n: number) => '₹' + n.toLocaleString('en-IN', { maximumFractionDigits: 2 });
+                                            const over = type !== 'credit' && type !== 'loan' && total > bal + 0.005;
+                                            return (
+                                                <div className={cn('text-right text-xs font-medium pt-1', over ? 'text-rose-600' : 'text-gray-500')}>
+                                                    In sections {inr(total)} of {inr(bal)}{over ? ' (more than the balance)' : ` · Unassigned ${inr(Math.max(0, bal - total))}`}
+                                                </div>
+                                            );
+                                        })()}
                                     </div>
                                 )}
                             </div>
