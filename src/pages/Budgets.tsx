@@ -4,7 +4,8 @@ import { useShallow } from 'zustand/react/shallow';
 import { addMonths, format, isSameMonth } from 'date-fns';
 import { ArrowLeft, ChevronLeft, ChevronRight, Target } from 'lucide-react';
 import { useFinanceStore } from '../store/useFinanceStore';
-import { monthBudgets, type BudgetLine } from '../lib/budgets';
+import { monthBudgets, categoryComparison, type BudgetLine } from '../lib/budgets';
+import { MonthChangeBadge } from '../components/MonthChangeBadge';
 import { cn, formatCurrency } from '../lib/utils';
 
 const Bar = ({ value, max, tone }: { value: number; max: number; tone: BudgetLine['status'] }) => (
@@ -22,7 +23,9 @@ export function Budgets() {
     const { transactions, accounts, categories } = useFinanceStore(useShallow((s) => ({ transactions: s.transactions, accounts: s.accounts, categories: s.categories })));
     const [month, setMonth] = useState(() => new Date());
     const lines = useMemo(() => monthBudgets(transactions, accounts, categories, month), [transactions, accounts, categories, month]);
+    const compared = useMemo(() => categoryComparison(transactions, accounts, categories, month), [transactions, accounts, categories, month]);
     const isCurrent = isSameMonth(month, new Date());
+    const prevLabel = format(addMonths(month, -1), 'MMM');
     const over = lines.filter((l) => l.status === 'over').length;
 
     return (
@@ -69,7 +72,10 @@ export function Budgets() {
                                 {l.limit !== undefined && (
                                     <>
                                         <Bar value={l.spent} max={l.limit} tone={l.spent > l.limit ? 'over' : l.spent >= l.limit * 0.8 ? 'near' : 'ok'} />
-                                        <p className="text-[11px] text-gray-500 tabular-nums">{formatCurrency(l.spent)} of {formatCurrency(l.limit)}</p>
+                                        <p className="text-[11px] text-gray-500 tabular-nums">
+                                            {formatCurrency(l.spent)} of {formatCurrency(l.limit)} · {prevLabel} {formatCurrency(l.lastMonthSpent)}
+                                            <MonthChangeBadge thisMonth={l.spent} lastMonth={l.lastMonthSpent} className="ml-1.5" />
+                                        </p>
                                     </>
                                 )}
                                 {l.cardLimit !== undefined && (
@@ -82,6 +88,30 @@ export function Budgets() {
                         ))}
                     </div>
                 </>
+            )}
+
+            {/* Every category, this month against the one before */}
+            {compared.length > 0 && (
+                <section aria-label="All categories">
+                    <div className="flex items-baseline justify-between px-1 mb-2">
+                        <h2 className="text-sm font-bold text-gray-900">All categories</h2>
+                        <span className="text-[11px] text-gray-500">{format(month, 'MMM')} vs {prevLabel}</span>
+                    </div>
+                    <div className="bg-white rounded-2xl border border-gray-100 divide-y divide-gray-50">
+                        {compared.map((c) => (
+                            <div key={c.category.id} className="flex items-center justify-between gap-3 px-4 py-3">
+                                <span className="text-sm font-semibold text-gray-900 truncate">{c.category.name}</span>
+                                <span className="text-right shrink-0">
+                                    <span className="block text-sm font-bold tabular-nums text-gray-900">{formatCurrency(c.thisMonth)}</span>
+                                    <span className="block text-[11px] text-gray-500 tabular-nums">
+                                        {prevLabel} {formatCurrency(c.lastMonth)}
+                                        <MonthChangeBadge thisMonth={c.thisMonth} lastMonth={c.lastMonth} className="ml-1.5" />
+                                    </span>
+                                </span>
+                            </div>
+                        ))}
+                    </div>
+                </section>
             )}
         </div>
     );

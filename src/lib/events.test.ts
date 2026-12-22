@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { computeEventTotals, computeSummary, getEventKind, getEventStatus, describeSummaryRule } from './events';
+import { computeEventTotals, computeSummary, getEventKind, getEventStatus, describeSummaryRule, monthChange } from './events';
 import type { Account, Event, EventLog, EventPlan, Transaction } from '../types';
 
 const NOW = new Date(2026, 11, 1, 10); // 1 Dec 2026
@@ -133,5 +133,13 @@ describe('computeSummary (card bill payments)', () => {
     it('describes the rule in plain words', () => {
         const e = event({ kind: 'summary', summaryRule: { source: 'card-payments', accountIds: ['c1'], previousMonth: true } });
         expect(describeSummaryRule(e, accounts)).toBe('Bill payments to HDFC, counted as the previous month');
+    });
+});
+
+describe('monthChange', () => {
+    it('gives the difference and % against last month', () => {
+        expect(monthChange(1200, 1000)).toEqual({ diff: 200, pct: 20 });
+        expect(monthChange(500, 1000)).toEqual({ diff: -500, pct: -50 });
+        expect(monthChange(300, 0)).toEqual({ diff: 300 });
     });
 });

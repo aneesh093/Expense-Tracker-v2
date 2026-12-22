@@ -1,9 +1,10 @@
 import { DndContext, closestCenter, KeyboardSensor, PointerSensor, useSensor, useSensors, TouchSensor, type DragEndEvent } from '@dnd-kit/core';
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { SortableCategoryItem } from '../components/SortableCategoryItem';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useFinanceStore } from '../store/useFinanceStore';
+import { categoryComparison } from '../lib/budgets';
 import { useShallow } from 'zustand/react/shallow';
 import { ArrowLeft, Plus, List, Edit } from 'lucide-react';
 import { cn, generateId } from '../lib/utils';
@@ -11,7 +12,9 @@ import { type TransactionType } from '../types';
 
 export function Categories() {
     const navigate = useNavigate();
-    const { categories, addCategory, updateCategory, deleteCategory, reorderList } = useFinanceStore(useShallow((s) => ({ categories: s.categories, addCategory: s.addCategory, updateCategory: s.updateCategory, deleteCategory: s.deleteCategory, reorderList: s.reorderList })));
+    const { categories, addCategory, updateCategory, deleteCategory, reorderList, transactions, accounts } = useFinanceStore(useShallow((s) => ({ categories: s.categories, addCategory: s.addCategory, updateCategory: s.updateCategory, deleteCategory: s.deleteCategory, reorderList: s.reorderList, transactions: s.transactions, accounts: s.accounts })));
+    // Spending per expense category, this month and last (same rules as Budgets)
+    const monthsByCategory = useMemo(() => new Map(categoryComparison(transactions, accounts, categories, new Date()).map((c) => [c.category.id, c])), [transactions, accounts, categories]);
 
     const [newCategoryName, setNewCategoryName] = useState('');
     const [newCategoryDefaultNote, setNewCategoryDefaultNote] = useState('');
@@ -315,6 +318,7 @@ export function Categories() {
                                         <SortableCategoryItem
                                             key={category.id}
                                             category={category}
+                                            months={monthsByCategory.get(category.id)}
                                             deleteCategory={deleteCategory}
                                             updateCategory={updateCategory}
                                         />

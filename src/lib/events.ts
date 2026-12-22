@@ -237,3 +237,9 @@ export function describeSummaryRule(event: Event, accounts: Account[]): string {
     }
     return rule.previousMonth ? `${what}, counted as the previous month` : what;
 }
+
+/** This month's spend against last month's: the difference and, when last month had any, the % change. */
+export function monthChange(thisMonth: number, lastMonth: number): { diff: number; pct?: number } {
+    const diff = round2(thisMonth - lastMonth);
+    return lastMonth > 0 ? { diff, pct: Math.round((diff / lastMonth) * 100) } : { diff };
+}
