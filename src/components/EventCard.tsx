@@ -98,8 +98,15 @@ export function EventCard({ data, onOpen }: { data: EventCardData; onOpen: () =>
                     )}
                     {kind === 'tracker' && totals && (
                         <>
-                            <p className="text-sm font-extrabold tabular-nums text-gray-900">{formatCurrency(totals.spent)}</p>
-                            <p className="text-[10px] font-semibold text-gray-500">spent{totals.received > 0 ? ` · ${formatCurrency(totals.received)} in` : ''}</p>
+                            {/* Net: what was spent less what came back in */}
+                            <p className={cn('text-sm font-extrabold tabular-nums', totals.net < 0 ? 'text-emerald-600' : 'text-gray-900')}>
+                                {totals.net < 0 ? '+' : ''}{formatCurrency(Math.abs(totals.net))}
+                            </p>
+                            <p className="text-[10px] font-semibold text-gray-500">
+                                {totals.received > 0
+                                    ? `net · ${formatCurrency(totals.spent)} out · ${formatCurrency(totals.received)} in`
+                                    : 'net spent'}
+                            </p>
                         </>
                     )}
                     {kind === 'summary' && summary && (
