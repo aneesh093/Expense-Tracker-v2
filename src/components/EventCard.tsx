@@ -4,7 +4,8 @@ import { GripVertical, MapPin, ChevronRight } from 'lucide-react';
 import { format, parseISO } from 'date-fns';
 import { cn, formatCurrency } from '../lib/utils';
 import type { Event, EventKind } from '../types';
-import { monthChange, type EventStatus, type EventTotals, type SummaryResult } from '../lib/events';
+import type { EventStatus, EventTotals, SummaryResult } from '../lib/events';
+import { MonthChangeBadge } from './MonthChangeBadge';
 
 export interface EventCardData {
     event: Event;
@@ -77,19 +78,12 @@ export function EventCard({ data, onOpen }: { data: EventCardData; onOpen: () =>
                                 ? `This month ${formatCurrency(totals.thisMonthSpent)}`
                                 : dateRange(event)}
                     </p>
-                    {kind === 'tracker' && totals && (totals.thisMonthSpent > 0 || totals.lastMonthSpent > 0) && (() => {
-                        const { diff, pct } = monthChange(totals.thisMonthSpent, totals.lastMonthSpent);
-                        return (
-                            <p className="text-[11px] text-gray-500 truncate">
-                                Last month {formatCurrency(totals.lastMonthSpent)}
-                                {Math.abs(diff) >= 0.005 && (
-                                    <span className={cn('ml-1.5 font-semibold', diff > 0 ? 'text-rose-600' : 'text-emerald-600')}>
-                                        {diff > 0 ? '↑' : '↓'} {pct !== undefined ? `${Math.abs(pct)}%` : formatCurrency(Math.abs(diff))}
-                                    </span>
-                                )}
-                            </p>
-                        );
-                    })()}
+                    {kind === 'tracker' && totals && (totals.thisMonthSpent > 0 || totals.lastMonthSpent > 0) && (
+                        <p className="text-[11px] text-gray-500 truncate">
+                            Last month {formatCurrency(totals.lastMonthSpent)}
+                            <MonthChangeBadge thisMonth={totals.thisMonthSpent} lastMonth={totals.lastMonthSpent} className="ml-1.5" />
+                        </p>
+                    )}
                 </div>
 
                 {/* Headline figure */}

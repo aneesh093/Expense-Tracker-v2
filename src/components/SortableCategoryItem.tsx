@@ -1,7 +1,8 @@
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { GripVertical, Trash2, Edit2 } from 'lucide-react';
-import { cn } from '../lib/utils';
+import { cn, formatCurrency } from '../lib/utils';
+import { MonthChangeBadge } from './MonthChangeBadge';
 import { type Category } from '../types';
 import { useState, useEffect } from 'react';
 
@@ -9,11 +10,13 @@ interface SortableCategoryItemProps {
     category: Category;
     deleteCategory: (id: string) => void;
     updateCategory: (id: string, updates: Partial<Category>) => void;
+    /** Expense categories: spending this month and last month */
+    months?: { thisMonth: number; lastMonth: number };
 }
 
 const COLORS = ['#0088FE', '#00C49F', '#FFBB28', '#FF8042', '#8884d8', '#82ca9d', '#ff7300', '#387908'];
 
-export function SortableCategoryItem({ category, deleteCategory, updateCategory }: SortableCategoryItemProps) {
+export function SortableCategoryItem({ category, deleteCategory, updateCategory, months }: SortableCategoryItemProps) {
     const [isEditing, setIsEditing] = useState(false);
     const [editName, setEditName] = useState(category.name);
     const [editColor, setEditColor] = useState(category.color);
@@ -182,6 +185,12 @@ export function SortableCategoryItem({ category, deleteCategory, updateCategory 
                         </div>
                         <div className="flex flex-col">
                             <span className="text-sm font-bold text-gray-900">{category.name}</span>
+                            {months && (months.thisMonth > 0 || months.lastMonth > 0) && (
+                                <span className="text-[11px] text-gray-500 tabular-nums">
+                                    This month {formatCurrency(months.thisMonth)} · last {formatCurrency(months.lastMonth)}
+                                    <MonthChangeBadge thisMonth={months.thisMonth} lastMonth={months.lastMonth} className="ml-1.5" />
+                                </span>
+                            )}
                             <div className="flex flex-wrap gap-x-2 gap-y-0.5 mt-0.5">
                                 {category.defaultNote && (
                                     <span className="text-[9px] font-bold text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded tracking-tight">
