@@ -485,11 +485,16 @@ export function AccountDetails() {
                         return (
                             <div className="mt-3 flex flex-col items-center gap-1.5 text-xs text-blue-100">
                                 <span className="tabular-nums">Billed {formatCurrency(billed)} · Unbilled {formatCurrency(unbilled)}</span>
-                                {billed > 0.005 && (
-                                    <button onClick={() => setPayingBill(true)} className="font-semibold bg-white text-blue-700 hover:bg-blue-50 rounded-lg px-3 py-1.5">
-                                        Mark bill as paid
+                                <div className="flex flex-wrap justify-center gap-2">
+                                    {billed > 0.005 && (
+                                        <button onClick={() => setPayingBill(true)} className="font-semibold bg-white text-blue-700 hover:bg-blue-50 rounded-lg px-3 py-1.5">
+                                            Mark bill as paid
+                                        </button>
+                                    )}
+                                    <button onClick={() => navigate(`/accounts/${account.id}/statement`)} className="font-semibold bg-white/15 text-white hover:bg-white/25 rounded-lg px-3 py-1.5">
+                                        Upload bill
                                     </button>
-                                )}
+                                </div>
                                 {payingBill && <PayBillSheet card={account} billed={billed} onClose={() => setPayingBill(false)} />}
                             </div>
                         );
