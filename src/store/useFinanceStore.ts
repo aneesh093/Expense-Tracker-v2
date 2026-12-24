@@ -8,6 +8,7 @@ import { readSharedSettings, saveSetting, adoptSharedSettings, restoreSettings, 
 import { computeCreditCardStats, type CreditCardStats } from '../lib/creditCard';
 import { getLocalYYYYMMDD, clampDayToMonth, getNextMandateExecutionDateStr, isMandateDue, mandatePaymentId, mandateTransaction } from '../lib/mandateDates';
 import { parseMessage } from '../lib/messageParse';
+import type { StatementChoice } from '../lib/statement';
 import { decideCapture, mergeParsed, readRules, accountKey, partyKey, capturedDate, CAPTURE_ACCOUNTS_KEY, CAPTURE_CATEGORIES_KEY, type CapturedMessage, type CaptureRules, type CaptureSource } from '../lib/capture';
 import { isBalanceRestricted, applyTransaction, validateTransaction, changedAccounts, deriveAccounts, withOpening, ok, fail, type TxResult } from '../lib/ledger';
 
@@ -90,6 +91,8 @@ interface FinanceState {
     captureMessage: (text: string, source: CaptureSource) => Promise<CaptureOutcome>;
     addCaptured: (id: string, choice: CaptureChoice) => Promise<TxResult>;
     dismissCaptured: (id: string) => Promise<void>;
+    /** Record lines chosen from a card's statement. All or nothing; returns the new entries' ids. */
+    addStatementLines: (cardId: string, lines: StatementChoice[]) => { ok: true; ids: string[] } | { ok: false; error: string };
     deleteInvestmentLog: (id: string, reason?: string) => void;
 
     addEventLog: (log: EventLog) => void;
@@ -947,6 +950,38 @@ export const useFinanceStore = create<FinanceState>()((set, get) => ({
         }
         set({ captureRules: { accounts, categories } });
         return ok();
+    },
+
+    addStatementLines: (cardId, lines) => {
+        if (get().accounts.find((a) => a.id === cardId)?.type !== 'credit') return fail('Statements can be added to credit cards only.');
+        const ids: string[] = [];
+        for (const line of lines) {
+            const id = crypto.randomUUID();
+            const result = get().addTransaction({
+                id,
+                type: line.kind === 'refund' ? 'income' : 'expense',
+                ...(line.kind === 'refund' ? { isRefund: true } : {}),
+                accountId: cardId,
+                amount: line.amount,
+                category: line.category,
+                date: line.date,
+                note: line.description,
+            });
+            if (!result.ok) {
+                ids.forEach((added) => get().deleteTransaction(added));
+                return result;
+            }
+            ids.push(id);
+        }
+        // Remember the categories that were chosen, not the ones filled in as a fallback
+        const chosen = lines.filter((l) => l.remember && partyKey(l.description));
+        if (chosen.length) {
+            const rules = get().captureRules;
+            const categories = { ...rules.categories, ...Object.fromEntries(chosen.map((l) => [`expense:${partyKey(l.description)}`, l.category])) };
+            saveSetting(CAPTURE_CATEGORIES_KEY, JSON.stringify(categories));
+            set({ captureRules: { ...rules, categories } });
+        }
+        return { ok: true, ids };
     },
 
     dismissCaptured: async (id) => {

@@ -31,6 +31,7 @@ const Budgets = lazy(() => import('./pages/Budgets').then((m) => ({ default: m.B
 const SyncSettings = lazy(() => import('./pages/SyncSettings').then((m) => ({ default: m.SyncSettings })));
 const Capture = lazy(() => import('./pages/Capture').then((m) => ({ default: m.Capture })));
 const ReviewCaptured = lazy(() => import('./pages/ReviewCaptured').then((m) => ({ default: m.ReviewCaptured })));
+const CardStatement = lazy(() => import('./pages/CardStatement').then((m) => ({ default: m.CardStatement })));
 const CaptureSettings = lazy(() => import('./pages/CaptureSettings').then((m) => ({ default: m.CaptureSettings })));
 const SecuritySettings = lazy(() => import('./pages/SecuritySettings').then((m) => ({ default: m.SecuritySettings })));
 
@@ -46,6 +47,7 @@ export const routes: RouteObject[] = [
           { path: '/accounts', element: <Accounts /> },
           { path: '/accounts/values', element: <InvestmentValues /> },
           { path: '/accounts/:id', element: <AccountDetails /> },
+          { path: '/accounts/:id/statement', element: <CardStatement /> },
           { path: '/add', element: <FreshTransactionForm /> },
           { path: '/edit/:id', element: <FreshTransactionForm /> },
           { path: '/events', element: <Events /> },

@@ -9,7 +9,7 @@ import type { Account, Transaction } from '../types';
 export type TxResult = { ok: true } | { ok: false; error: string };
 
 export const ok = (): TxResult => ({ ok: true });
-export const fail = (error: string): TxResult => ({ ok: false, error });
+export const fail = (error: string): { ok: false; error: string } => ({ ok: false, error });
 
 /** Round to paise to stop floating-point drift (e.g. 0.1 + 0.2) from accumulating in balances. */
 export const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;

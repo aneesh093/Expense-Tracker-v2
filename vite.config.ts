@@ -33,6 +33,10 @@ export default defineConfig({
           }
         ]
       },
+      workbox: {
+        // .mjs: the PDF reader's worker, so card bills can be read offline too
+        globPatterns: ['**/*.{js,mjs,css,html}']
+      },
       devOptions: {
         enabled: true
       }
