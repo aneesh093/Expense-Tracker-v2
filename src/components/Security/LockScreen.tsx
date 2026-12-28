@@ -4,6 +4,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { Fingerprint, Delete, Lock } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { lockoutRemaining } from '../../lib/security';
+import { useNumberKeys } from '../../hooks/useNumberKeys';
 
 export function LockScreen() {
     const { unlockApp, unlockWithBiometrics, useBiometrics } = useFinanceStore(useShallow((s) => ({
@@ -38,9 +39,17 @@ export function LockScreen() {
     };
 
     const handleDelete = () => {
+        if (checking) return;
         setInput(prev => prev.slice(0, -1));
         setError(false);
     };
+
+    useNumberKeys({ onNumber: (num) => void handleNumber(num), onDelete: handleDelete, always: true });
+
+    // A field on the page behind may still have the focus: typing must not reach it
+    useEffect(() => {
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    }, []);
 
     const triggerBiometrics = useCallback(async () => {
         if (!useBiometrics) return;
@@ -111,6 +120,7 @@ export function LockScreen() {
 
                 <button
                     onClick={handleDelete}
+                    aria-label="Delete"
                     className="w-16 h-16 sm:w-20 sm:h-20 rounded-full flex items-center justify-center text-white/80 hover:text-white transition-colors"
                 >
                     <Delete size={28} />

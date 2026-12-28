@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useFinanceStore } from '../store/useFinanceStore';
+import { useNumberKeys } from '../hooks/useNumberKeys';
 import { useShallow } from 'zustand/react/shallow';
 import { type Transaction, type TransactionType } from '../types';
 import { ArrowLeft, ChevronDown, Check, Trash2, Copy } from 'lucide-react';
@@ -431,6 +432,17 @@ export function TransactionForm() {
             setAmount(prev => prev.slice(0, -1));
         }
     };
+
+    // Type the amount on a keyboard, with or without the pad open, unless a text box is in use
+    const isLocked = useFinanceStore((st) => st.isLocked);
+    useNumberKeys({
+        onNumber: handleNumberClick,
+        onDelete: handleDelete,
+        onDone: showKeypad ? () => setShowKeypad(false) : undefined,
+        decimal: true,
+        enabled: !isLocked && !showFullBill,
+        always: showKeypad,
+    });
 
     const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
@@ -1039,6 +1051,7 @@ export function TransactionForm() {
                             ))}
                             <button
                                 onClick={handleDelete}
+                                aria-label="Delete"
                                 className="h-16 rounded-xl flex items-center justify-center text-gray-900 bg-gray-50 active:bg-gray-200 transition-colors"
                             >
                                 <ArrowLeft size={24} />
